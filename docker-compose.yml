@@ -1,0 +1,36 @@
+version: "3.9"
+
+services:
+  app:
+    image: python:3.11-slim
+    working_dir: /app
+    volumes:
+      - .:/app
+    env_file:
+      - .env
+    depends_on:
+      - db
+    command: >
+      sh -c "pip install --no-cache-dir -r requirements.txt && uvicorn main:app --host 0.0.0.0 --port ${PORT:-8001}"
+    ports:
+      - "8001:8001"
+
+  db:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: blog_admin
+      MYSQL_USER: blog_admin
+      MYSQL_PASSWORD: blog_admin
+      MYSQL_ROOT_PASSWORD: root
+    command: --default-authentication-plugin=mysql_native_password
+    volumes:
+      - db_data:/var/lib/mysql
+    ports:
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  db_data:

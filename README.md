@@ -17,6 +17,10 @@ A tiny Starlette-based admin UI and JSON API for managing blog posts stored in a
    ```bash
    make install
    ```
+3. Copy the example environment file and adjust values if necessary:
+   ```bash
+   cp .env.example .env
+   ```
 
 ## Running the server
 
@@ -43,6 +47,12 @@ Authenticate to the admin UI using HTTP Basic auth. Default credentials:
 - `BLOG_DATABASE_URL` — database URL for SQLAlchemy (defaults to `sqlite:///./blog.db`).
 - `PORT` — override default `8001` when using `make run`.
 
+To use MySQL with Docker Compose, the `.env` file ships with a ready-to-go DSN:
+
+```
+BLOG_DATABASE_URL=mysql+pymysql://blog_admin:blog_admin@db:3306/blog_admin?charset=utf8mb4
+```
+
 ## Database setup
 
 The app will create its tables automatically on startup, but you can also run the bootstrap script directly:
@@ -56,3 +66,14 @@ To import existing JSON posts from `BLOG_DATA_DIR` into the database, run:
 ```bash
 python scripts/import_json_posts.py
 ```
+
+## Docker Compose
+
+An optional `docker-compose.yml` is provided to spin up the app alongside MySQL.
+
+```bash
+cp .env.example .env
+docker-compose up --build
+```
+
+The services map the application to `http://localhost:8001` and expose MySQL on `localhost:3306` with the credentials defined in `.env`.

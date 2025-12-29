@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import html
 from typing import Any, Dict, List
+from urllib.parse import quote
 
 from starlette.datastructures import FormData
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from .config import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
+from .config import ADMIN_PASS, ADMIN_USER, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from .models import Post
 from .repository import (
     create_post,
@@ -17,8 +18,68 @@ from .repository import (
     list_posts,
     update_post,
 )
-from .templates import ADMIN_EDIT_BODY, ADMIN_LIST_BODY, ADMIN_LIST_ROW, BASE_HTML, POST_VIEW_BODY, TINYMCE_HEAD
-from .utils import parse_int, require_admin, slugify, strip_tags_keep_text, utc_now_iso
+from .templates import (
+    ADMIN_EDIT_BODY,
+    ADMIN_LIST_BODY,
+    ADMIN_LIST_ROW,
+    ADMIN_LOGIN_BODY,
+    BASE_HTML,
+    POST_VIEW_BODY,
+    TINYMCE_HEAD,
+)
+from .utils import (
+    is_session_valid,
+    make_session_cookie,
+    parse_int,
+    require_admin,
+    slugify,
+    strip_tags_keep_text,
+    utc_now_iso,
+)
+
+
+def _safe_next(next_path: str) -> str:
+    if next_path.startswith("/") and not next_path.startswith("//"):
+        return next_path
+    return "/admin"
+
+
+async def admin_login(request: Request) -> Response:
+    if is_session_valid(request):
+        dest = _safe_next(request.query_params.get("next", "/admin"))
+        return RedirectResponse(dest, status_code=303)
+
+    flash = ""
+    next_path = _safe_next(request.query_params.get("next", "/admin"))
+
+    if request.method == "POST":
+        form: FormData = await request.form()
+        username = (form.get("username") or "").strip()
+        password = (form.get("password") or "").strip()
+        next_path = _safe_next(form.get("next") or next_path)
+
+        if username == ADMIN_USER and password == ADMIN_PASS:
+            resp = RedirectResponse(next_path or "/admin", status_code=303)
+            resp.set_cookie(
+                "admin_session",
+                make_session_cookie(),
+                httponly=True,
+                samesite="lax",
+                secure=request.url.scheme == "https",
+                max_age=60 * 60 * 24 * 7,
+            )
+            return resp
+
+        flash = '<div class="flash">Invalid credentials. Please try again.</div>'
+
+    body = ADMIN_LOGIN_BODY.format(flash=flash, next=html.escape(next_path))
+    return HTMLResponse(BASE_HTML.format(title="Sign in", head_extra="", body=body))
+
+
+async def admin_logout(request: Request) -> Response:
+    resp = RedirectResponse("/admin/login", status_code=303)
+    resp.delete_cookie("admin_session")
+    return resp
 
 
 async def admin_list(request: Request) -> Response:

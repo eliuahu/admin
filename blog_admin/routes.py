@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import html
 from typing import Any, Dict, List
+from urllib.parse import quote
 
 from starlette.datastructures import FormData
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
+from .config import ADMIN_PASS, ADMIN_USER, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from .models import Post
 from .repository import (
     create_post,
@@ -16,8 +18,68 @@ from .repository import (
     list_posts,
     update_post,
 )
-from .templates import ADMIN_EDIT_BODY, ADMIN_LIST_BODY, ADMIN_LIST_ROW, BASE_HTML, POST_VIEW_BODY, TINYMCE_HEAD
-from .utils import parse_int, require_admin, slugify, strip_tags_keep_text, utc_now_iso
+from .templates import (
+    ADMIN_EDIT_BODY,
+    ADMIN_LIST_BODY,
+    ADMIN_LIST_ROW,
+    ADMIN_LOGIN_BODY,
+    BASE_HTML,
+    POST_VIEW_BODY,
+    TINYMCE_HEAD,
+)
+from .utils import (
+    is_session_valid,
+    make_session_cookie,
+    parse_int,
+    require_admin,
+    slugify,
+    strip_tags_keep_text,
+    utc_now_iso,
+)
+
+
+def _safe_next(next_path: str) -> str:
+    if next_path.startswith("/") and not next_path.startswith("//"):
+        return next_path
+    return "/admin"
+
+
+async def admin_login(request: Request) -> Response:
+    if is_session_valid(request):
+        dest = _safe_next(request.query_params.get("next", "/admin"))
+        return RedirectResponse(dest, status_code=303)
+
+    flash = ""
+    next_path = _safe_next(request.query_params.get("next", "/admin"))
+
+    if request.method == "POST":
+        form: FormData = await request.form()
+        username = (form.get("username") or "").strip()
+        password = (form.get("password") or "").strip()
+        next_path = _safe_next(form.get("next") or next_path)
+
+        if username == ADMIN_USER and password == ADMIN_PASS:
+            resp = RedirectResponse(next_path or "/admin", status_code=303)
+            resp.set_cookie(
+                "admin_session",
+                make_session_cookie(),
+                httponly=True,
+                samesite="lax",
+                secure=request.url.scheme == "https",
+                max_age=60 * 60 * 24 * 7,
+            )
+            return resp
+
+        flash = '<div class="flash">Invalid credentials. Please try again.</div>'
+
+    body = ADMIN_LOGIN_BODY.format(flash=flash, next=html.escape(next_path))
+    return HTMLResponse(BASE_HTML.format(title="Sign in", head_extra="", body=body))
+
+
+async def admin_logout(request: Request) -> Response:
+    resp = RedirectResponse("/admin/login", status_code=303)
+    resp.delete_cookie("admin_session")
+    return resp
 
 
 async def admin_list(request: Request) -> Response:
@@ -26,10 +88,16 @@ async def admin_list(request: Request) -> Response:
         return auth_resp
 
     q = (request.query_params.get("q") or "").strip()
+    tags = [t.strip() for t in request.query_params.getlist("tags") if t.strip()]
+    if not tags:
+        tags_raw = (request.query_params.get("tags") or "").strip()
+        tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
     page = parse_int(request.query_params.get("page"), 1, 1, 10_000)
-    page_size = parse_int(request.query_params.get("page_size"), 10, 1, 50)
+    page_size = parse_int(
+        request.query_params.get("page_size"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE
+    )
 
-    page_items, total = list_posts(page, page_size, q)
+    page_items, total = list_posts(page, page_size, q, tags)
     page_count = max(1, (total + page_size - 1) // page_size)
 
     rows = ""
@@ -47,12 +115,15 @@ async def admin_list(request: Request) -> Response:
         qp: List[str] = []
         if q:
             qp.append(f"q={html.escape(q)}")
+        if tags:
+            qp.extend(f"tags={quote(t)}" for t in tags)
         qp.append(f"page={new_page}")
         qp.append(f"page_size={page_size}")
         return "&".join(qp)
 
     body = ADMIN_LIST_BODY.format(
         q=html.escape(q),
+        tags=html.escape(", ".join(tags)),
         rows=rows or "<tr><td colspan='5' class='muted'>No posts.</td></tr>",
         page=page,
         page_count=page_count,
@@ -284,9 +355,41 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                 "get": {
                     "summary": "List posts (summary only)",
                     "parameters": [
-                        {"name": "page", "in": "query", "schema": {"type": "integer", "default": 1}},
-                        {"name": "page_size", "in": "query", "schema": {"type": "integer", "default": 10}},
-                        {"name": "q", "in": "query", "schema": {"type": "string"}},
+                        {
+                            "name": "page",
+                            "in": "query",
+                            "description": "Page number (starts at 1).",
+                            "schema": {"type": "integer", "default": 1, "minimum": 1},
+                        },
+                        {
+                            "name": "page_size",
+                            "in": "query",
+                            "description": f"Items per page (max {MAX_PAGE_SIZE}).",
+                            "schema": {
+                                "type": "integer",
+                                "default": DEFAULT_PAGE_SIZE,
+                                "minimum": 1,
+                                "maximum": MAX_PAGE_SIZE,
+                            },
+                        },
+                        {
+                            "name": "q",
+                            "in": "query",
+                            "description": "Contextual search terms matched across title, slug, summary, content, and tags with tag hits weighted highest.",
+                            "schema": {"type": "string"},
+                        },
+                        {
+                            "name": "tags",
+                            "in": "query",
+                            "description": "Filter by tags (comma separated or repeated). Matches any tag provided.",
+                            "schema": {"type": "string"},
+                        },
+                        {
+                            "name": "slugs",
+                            "in": "query",
+                            "description": "Limit results to specific post slugs (comma separated or repeated).",
+                            "schema": {"type": "string"},
+                        },
                     ],
                     "responses": {
                         "200": {
@@ -377,11 +480,18 @@ def swagger_ui(request: Request) -> Response:
 
 async def api_list_posts(request: Request) -> Response:
     page = parse_int(request.query_params.get("page"), 1, 1, 10_000)
-    page_size = parse_int(request.query_params.get("page_size"), 10, 1, 50)
+    page_size = parse_int(
+        request.query_params.get("page_size"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE
+    )
     q = (request.query_params.get("q") or "").strip()
+    tags = [t.strip() for t in request.query_params.getlist("tags") if t.strip()]
+    if not tags:
+        tags_raw = (request.query_params.get("tags") or "").strip()
+        tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
+    slug_filters = request.query_params.getlist("slug") or request.query_params.getlist("slugs")
+    slugs = [s.strip() for s in slug_filters if s.strip()]
 
-    page_size = min(page_size, 100)
-    page_items, total = list_posts(page, page_size, q)
+    page_items, total = list_posts(page, page_size, q, tags, slugs)
     body = {
         "page": page,
         "page_size": page_size,

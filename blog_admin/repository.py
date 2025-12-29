@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import cast, func, or_, select, String
+from sqlalchemy import and_, cast, case, func, literal, or_, select, String
 
 from .cache import cache, CACHE_TTL
 from .db import get_session
@@ -25,11 +25,21 @@ def ensure_unique_slug(base_slug: str, *, exclude_slug: Optional[str] = None) ->
             i += 1
 
 
-def list_posts(page: int, page_size: int, q: str = "") -> Tuple[List[Post], int]:
+def list_posts(
+    page: int,
+    page_size: int,
+    q: str = "",
+    tags: Optional[Sequence[str]] = None,
+    slugs: Optional[Sequence[str]] = None,
+) -> Tuple[List[Post], int]:
     offset = (page - 1) * page_size
-    pattern = f"%{q.lower()}%" if q else None
+    tags = [t.strip() for t in tags or [] if t and str(t).strip()]
+    slugs = [s.strip() for s in slugs or [] if s and str(s).strip()]
+    tokens = [t.lower() for t in q.replace(",", " ").split() if t.strip()]
 
-    cache_key = f"posts:list:q={q}|page={page}|size={page_size}"
+    cache_key = (
+        f"posts:list:q={q}|tags={','.join(sorted(tags))}|slugs={','.join(sorted(slugs))}|page={page}|size={page_size}"
+    )
     cached = cache.get(cache_key)
     if cached:
         items = [_hydrate_post(item) for item in cached.get("items", [])]
@@ -38,19 +48,42 @@ def list_posts(page: int, page_size: int, q: str = "") -> Tuple[List[Post], int]
 
     with get_session() as session:
         stmt = select(Post)
-        if pattern:
-            stmt = stmt.where(
-                or_(
-                    func.lower(Post.title).like(pattern),
-                    func.lower(Post.slug).like(pattern),
-                    func.lower(Post.description).like(pattern),
-                    func.lower(Post.content_html).like(pattern),
-                    func.lower(cast(Post.tags, String)).like(pattern),
+        filters = []
+        score_expr = literal(0)
+
+        if tokens:
+            tag_json = func.lower(cast(Post.tags, String))
+            base_fields = [
+                func.lower(Post.title),
+                func.lower(Post.slug),
+                func.lower(Post.description),
+                func.lower(Post.content_html),
+            ]
+            token_filters = []
+            for token in tokens:
+                like = f"%{token}%"
+                token_filters.append(
+                    or_(
+                        *(field.like(like) for field in base_fields),
+                        tag_json.like(f'%"{token}"%'),
+                        tag_json.like(like),
+                    )
                 )
-            )
+                score_expr = score_expr + case((func.lower(Post.title).like(like), 5), else_=0)
+                score_expr = score_expr + case((tag_json.like(f'%"{token}"%'), 4), else_=0)
+                score_expr = score_expr + case((func.lower(Post.description).like(like), 2), else_=0)
+                score_expr = score_expr + case((func.lower(Post.content_html).like(like), 1), else_=0)
+            filters.append(and_(*token_filters))
+        if tags:
+            filters.append(or_(*[Post.tags.contains(tag) for tag in tags]))
+        if slugs:
+            filters.append(Post.slug.in_(slugs))
+
+        if filters:
+            stmt = stmt.where(and_(*filters))
         count_stmt = select(func.count()).select_from(stmt.subquery())
         total = session.scalar(count_stmt) or 0
-        stmt = stmt.order_by(Post.updated_at.desc(), Post.created_at.desc()).offset(offset).limit(page_size)
+        stmt = stmt.order_by(score_expr.desc(), Post.updated_at.desc(), Post.created_at.desc()).offset(offset).limit(page_size)
         items = session.scalars(stmt).all()
         cache.set(
             cache_key,

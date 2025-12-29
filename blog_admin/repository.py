@@ -103,6 +103,7 @@ class PostService:
         description: Optional[str] = None,
         content_html: Optional[str] = None,
         tags: Optional[List[str]] = None,
+        created_at: Optional[str] = None,
     ) -> Optional[Post]:
         with get_session() as session:
             post = session.get(Post, slug)
@@ -119,6 +120,8 @@ class PostService:
                 post.content_html = content_html
             if tags is not None:
                 post.tags = tags
+            if created_at is not None:
+                post.created_at = created_at
 
             post.updated_at = utc_now_iso()
             session.commit()

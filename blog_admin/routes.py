@@ -1,14 +1,21 @@
 from __future__ import annotations
 
 import html
+from datetime import datetime, timezone
 from typing import Any, Dict, List
 from urllib.parse import quote
 
-from starlette.datastructures import FormData
+from starlette.datastructures import FormData, UploadFile
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from .config import ADMIN_PASS, ADMIN_USER, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
+from .config import (
+    ADMIN_PASS,
+    ADMIN_USER,
+    DEFAULT_PAGE_SIZE,
+    MAX_FEEDBACK_FILE_SIZE,
+    MAX_PAGE_SIZE,
+)
 from .models import Post
 from .repository import (
     create_post,
@@ -36,6 +43,7 @@ from .utils import (
     strip_tags_keep_text,
     utc_now_iso,
 )
+from .telegram import TelegramError, send_telegram_document, send_telegram_message
 
 
 def _safe_next(next_path: str) -> str:
@@ -147,7 +155,8 @@ async def admin_new(request: Request) -> Response:
         description="",
         tags="",
         content_html="",
-        created_at="(not saved yet)",
+        created_at_input=html.escape(utc_now_iso()),
+        created_at_display="(not saved yet)",
         updated_at="(not saved yet)",
         maybe_view="",
     )
@@ -175,6 +184,17 @@ async def admin_new_post(request: Request) -> Response:
     if not description:
         description = strip_tags_keep_text(content_html).strip()[:160]
 
+    created_at_input = (form.get("created_at") or "").strip()
+    created_at_iso: str | None = None
+    if created_at_input:
+        try:
+            parsed_created = datetime.fromisoformat(created_at_input)
+        except ValueError:
+            return PlainTextResponse("Invalid created_at format", status_code=400)
+        if parsed_created.tzinfo is None:
+            parsed_created = parsed_created.replace(tzinfo=timezone.utc)
+        created_at_iso = parsed_created.isoformat()
+
     now = utc_now_iso()
     create_post(
         slug=slug,
@@ -182,7 +202,7 @@ async def admin_new_post(request: Request) -> Response:
         description=description,
         content_html=content_html,
         tags=tags,
-        created_at=now,
+        created_at=created_at_iso or now,
         updated_at=now,
     )
     return RedirectResponse(url=f"/admin/edit/{slug}?saved=1", status_code=303)
@@ -210,7 +230,8 @@ async def admin_edit(request: Request) -> Response:
         description=html.escape(post.description),
         tags=html.escape(", ".join(post.tags)),
         content_html=html.escape(post.content_html),
-        created_at=html.escape(post.created_at),
+        created_at_input=html.escape(post.created_at),
+        created_at_display=html.escape(post.created_at),
         updated_at=html.escape(post.updated_at),
         maybe_view=f'<a href="/p/{html.escape(slug)}" target="_blank"><button type="button" class="secondary">View</button></a>',
     )
@@ -246,6 +267,17 @@ async def admin_edit_post(request: Request) -> Response:
     if not description:
         description = strip_tags_keep_text(content_html).strip()[:160]
 
+    created_at_input = (form.get("created_at") or "").strip()
+    created_at_iso: str | None = None
+    if created_at_input:
+        try:
+            parsed_created = datetime.fromisoformat(created_at_input)
+        except ValueError:
+            return PlainTextResponse("Invalid created_at format", status_code=400)
+        if parsed_created.tzinfo is None:
+            parsed_created = parsed_created.replace(tzinfo=timezone.utc)
+        created_at_iso = parsed_created.isoformat()
+
     updated = update_post(
         old_slug,
         new_slug=new_slug,
@@ -253,6 +285,7 @@ async def admin_edit_post(request: Request) -> Response:
         description=description,
         content_html=content_html,
         tags=tags,
+        created_at=created_at_iso,
     )
     if not updated:
         return PlainTextResponse("Not found", status_code=404)
@@ -285,6 +318,104 @@ async def view_post(request: Request) -> Response:
         content_html=post.content_html,
     )
     return HTMLResponse(BASE_HTML.format(title=post.title, head_extra="", body=body))
+
+
+def _ensure_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _parse_consent(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return _ensure_text(value).lower() in {"1", "true", "yes", "y", "да", "on"}
+
+
+async def api_feedback(request: Request) -> Response:
+    raw_data: Dict[str, Any] = {}
+    uploads: list[UploadFile] = []
+    content_type = request.headers.get("content-type", "")
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        raw_data = {k: v for k, v in form.items() if not isinstance(v, UploadFile)}
+        for field in ("file", "attachment"):
+            for maybe_file in form.getlist(field):
+                if isinstance(maybe_file, UploadFile) and maybe_file.filename:
+                    uploads.append(maybe_file)
+    else:
+        try:
+            raw_data = await request.json()
+        except Exception:
+            raw_data = {}
+
+    full_name = _ensure_text(raw_data.get("full_name") or raw_data.get("name"))
+    email = _ensure_text(raw_data.get("email"))
+    message = _ensure_text(raw_data.get("message"))
+    phone = _ensure_text(raw_data.get("phone") or raw_data.get("phone_number"))
+    call_permission = _ensure_text(
+        raw_data.get("call_permission") or raw_data.get("call_allowed") or raw_data.get("allow_call")
+    )
+    consent_provided = _parse_consent(raw_data.get("personal_data_consent") or raw_data.get("consent"))
+
+    if not full_name or not email or not message:
+        return JSONResponse({"error": "missing_fields"}, status_code=400)
+    if not consent_provided:
+        return JSONResponse({"error": "consent_required"}, status_code=400)
+
+    lines = [
+        "Новое сообщение обратной связи:",
+        f"Имя и фамилия: {full_name}",
+        f"Электронная почта: {email}",
+    ]
+    if call_permission:
+        lines.append(f"Можно перезвонить: {call_permission}")
+    if phone:
+        lines.append(f"Телефон для связи: {phone}")
+    lines.append("Сообщение:")
+    lines.append(message)
+    lines.append("Согласие на обработку персональных данных: получено")
+
+    text = "\n".join(lines)
+
+    attachments: list[dict[str, Any]] = []
+    total_upload_size = 0
+    for upload in uploads:
+        content = await upload.read()
+        total_upload_size += len(content)
+        if len(content) > MAX_FEEDBACK_FILE_SIZE:
+            return JSONResponse({"error": "file_too_large"}, status_code=400)
+        attachments.append(
+            {
+                "filename": upload.filename or "attachment",
+                "content": content,
+                "content_type": upload.content_type,
+            }
+        )
+
+    if total_upload_size > MAX_FEEDBACK_FILE_SIZE:
+        return JSONResponse({"error": "files_too_large"}, status_code=400)
+
+    try:
+        await send_telegram_message(text)
+        for idx, attachment in enumerate(attachments, start=1):
+            caption_suffix = f" #{idx}" if len(attachments) > 1 else ""
+            caption_lines = [f"Вложение{caption_suffix} от {full_name}", f"Email: {email}"]
+            caption_lines.append(f"Сообщение: {message}")
+            if phone:
+                caption_lines.append(f"Телефон: {phone}")
+            if call_permission:
+                caption_lines.append(f"Можно перезвонить: {call_permission}")
+            await send_telegram_document(
+                filename=attachment["filename"],
+                content=attachment["content"],
+                content_type=attachment["content_type"],
+                caption="\n".join(caption_lines),
+            )
+    except TelegramError as exc:
+        status = 400 if str(exc) == "file_too_large" else 503
+        return JSONResponse({"error": str(exc)}, status_code=status)
+
+    return JSONResponse({"ok": True})
 
 
 def openapi_schema(request: Request) -> Dict[str, Any]:
@@ -348,6 +479,29 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                         "tags": {"type": "array", "items": {"type": "string"}},
                     },
                 },
+                "FeedbackRequest": {
+                    "type": "object",
+                    "required": [
+                        "full_name",
+                        "email",
+                        "message",
+                        "personal_data_consent",
+                    ],
+                    "properties": {
+                        "full_name": {"type": "string", "description": "Имя и фамилия"},
+                        "email": {"type": "string", "format": "email"},
+                        "message": {"type": "string"},
+                        "phone": {"type": "string", "description": "Необязательный телефон для связи"},
+                        "call_permission": {
+                            "type": "string",
+                            "description": "Отметка о готовности принять звонок (если поле пришло)",
+                        },
+                        "personal_data_consent": {
+                            "type": "boolean",
+                            "description": "Согласие на обработку персональных данных",
+                        },
+                    },
+                },
             },
         },
         "paths": {
@@ -391,6 +545,54 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                             "description": "OK",
                             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PostListResponse"}}},
                         }
+                    },
+                }
+            },
+            "/api/feedback": {
+                "post": {
+                    "summary": "Отправить сообщение обратной связи в Telegram",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {"schema": {"$ref": "#/components/schemas/FeedbackRequest"}},
+                            "multipart/form-data": {
+                                "schema": {
+                                    "allOf": [
+                                        {"$ref": "#/components/schemas/FeedbackRequest"},
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "file": {
+                                                    "oneOf": [
+                                                        {"type": "string", "format": "binary"},
+                                                        {
+                                                            "type": "array",
+                                                            "items": {"type": "string", "format": "binary"},
+                                                        },
+                                                    ],
+                                                    "description": "Необязательные вложения до 30 МБ каждое",
+                                                },
+                                                "attachment": {
+                                                    "oneOf": [
+                                                        {"type": "string", "format": "binary"},
+                                                        {
+                                                            "type": "array",
+                                                            "items": {"type": "string", "format": "binary"},
+                                                        },
+                                                    ],
+                                                    "description": "Альтернативное имя поля для вложений",
+                                                },
+                                            },
+                                        },
+                                    ]
+                                }
+                            },
+                        },
+                    },
+                    "responses": {
+                        "200": {"description": "Сообщение отправлено"},
+                        "400": {"description": "Некорректные данные или слишком большой файл"},
+                        "503": {"description": "Не удалось отправить сообщение в Telegram"},
                     },
                 }
             },
@@ -670,6 +872,7 @@ __all__ = [
     "swagger_ui_html",
     "serve_openapi",
     "swagger_ui",
+    "api_feedback",
     "api_list_posts",
     "api_get_post",
     "api_create_post",

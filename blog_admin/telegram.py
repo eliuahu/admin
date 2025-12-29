@@ -4,14 +4,7 @@ import logging
 from typing import Optional
 
 import httpx
-from starlette.datastructures import UploadFile
-
-from .config import (
-    MAX_FEEDBACK_FILE_SIZE,
-    TELEGRAM_API_BASE,
-    TELEGRAM_BOT_TOKEN,
-    TELEGRAM_USER_ID,
-)
+from .config import MAX_FEEDBACK_FILE_SIZE, TELEGRAM_API_BASE, TELEGRAM_BOT_TOKEN, TELEGRAM_USER_ID
 
 logger = logging.getLogger(__name__)
 
@@ -40,19 +33,20 @@ async def send_telegram_message(text: str) -> None:
         raise TelegramError("telegram_http_error") from exc
 
 
-async def send_telegram_document(upload: UploadFile, caption: Optional[str] = None) -> None:
+async def send_telegram_document(
+    *, filename: str, content: bytes, content_type: Optional[str] = None, caption: Optional[str] = None
+) -> None:
     _ensure_configured()
     url = f"{TELEGRAM_API_BASE}/bot{TELEGRAM_BOT_TOKEN}/sendDocument"
 
-    content = await upload.read()
     if len(content) > MAX_FEEDBACK_FILE_SIZE:
         raise TelegramError("file_too_large")
 
     files = {
         "document": (
-            upload.filename or "attachment",
+            filename or "attachment",
             content,
-            upload.content_type or "application/octet-stream",
+            content_type or "application/octet-stream",
         )
     }
     data = {"chat_id": TELEGRAM_USER_ID}

@@ -9,7 +9,13 @@ from starlette.datastructures import FormData, UploadFile
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from .config import ADMIN_PASS, ADMIN_USER, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
+from .config import (
+    ADMIN_PASS,
+    ADMIN_USER,
+    DEFAULT_PAGE_SIZE,
+    MAX_FEEDBACK_FILE_SIZE,
+    MAX_PAGE_SIZE,
+)
 from .models import Post
 from .repository import (
     create_post,
@@ -371,17 +377,40 @@ async def api_feedback(request: Request) -> Response:
 
     text = "\n".join(lines)
 
+    attachments: list[dict[str, Any]] = []
+    total_upload_size = 0
+    for upload in uploads:
+        content = await upload.read()
+        total_upload_size += len(content)
+        if len(content) > MAX_FEEDBACK_FILE_SIZE:
+            return JSONResponse({"error": "file_too_large"}, status_code=400)
+        attachments.append(
+            {
+                "filename": upload.filename or "attachment",
+                "content": content,
+                "content_type": upload.content_type,
+            }
+        )
+
+    if total_upload_size > MAX_FEEDBACK_FILE_SIZE:
+        return JSONResponse({"error": "files_too_large"}, status_code=400)
+
     try:
         await send_telegram_message(text)
-        for idx, upload in enumerate(uploads, start=1):
-            caption_suffix = f" #{idx}" if len(uploads) > 1 else ""
+        for idx, attachment in enumerate(attachments, start=1):
+            caption_suffix = f" #{idx}" if len(attachments) > 1 else ""
             caption_lines = [f"Вложение{caption_suffix} от {full_name}", f"Email: {email}"]
             caption_lines.append(f"Сообщение: {message}")
             if phone:
                 caption_lines.append(f"Телефон: {phone}")
             if call_permission:
                 caption_lines.append(f"Можно перезвонить: {call_permission}")
-            await send_telegram_document(upload, caption="\n".join(caption_lines))
+            await send_telegram_document(
+                filename=attachment["filename"],
+                content=attachment["content"],
+                content_type=attachment["content_type"],
+                caption="\n".join(caption_lines),
+            )
     except TelegramError as exc:
         status = 400 if str(exc) == "file_too_large" else 503
         return JSONResponse({"error": str(exc)}, status_code=status)

@@ -1,27 +1,23 @@
 from __future__ import annotations
 
 import html
-import shutil
 from typing import Any, Dict, List
 
 from starlette.datastructures import FormData
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from .models import Post, delete_post, get_post_or_none, save_post
-from .templates import ADMIN_EDIT_BODY, ADMIN_LIST_BODY, ADMIN_LIST_ROW, BASE_HTML, POST_VIEW_BODY, TINYMCE_HEAD
-from .utils import (
+from .models import Post
+from .repository import (
+    create_post,
+    delete_post,
     ensure_unique_slug,
-    load_all_posts,
-    matches_query,
-    paginate,
-    parse_int,
-    post_path,
-    require_admin,
-    slugify,
-    strip_tags_keep_text,
-    utc_now_iso,
+    get_post_by_slug,
+    list_posts,
+    update_post,
 )
+from .templates import ADMIN_EDIT_BODY, ADMIN_LIST_BODY, ADMIN_LIST_ROW, BASE_HTML, POST_VIEW_BODY, TINYMCE_HEAD
+from .utils import parse_int, require_admin, slugify, strip_tags_keep_text, utc_now_iso
 
 
 async def admin_list(request: Request) -> Response:
@@ -33,19 +29,18 @@ async def admin_list(request: Request) -> Response:
     page = parse_int(request.query_params.get("page"), 1, 1, 10_000)
     page_size = parse_int(request.query_params.get("page_size"), 10, 1, 50)
 
-    posts = [p for p in load_all_posts() if matches_query(p, q)]
-    page_items, total = paginate(posts, page, page_size)
+    page_items, total = list_posts(page, page_size, q)
     page_count = max(1, (total + page_size - 1) // page_size)
 
     rows = ""
     for p in page_items:
-        tags = "".join(f'<span class="pill">{html.escape(t)}</span>' for t in (p.get("tags") or [])[:8])
+        tags = "".join(f'<span class="pill">{html.escape(t)}</span>' for t in (p.tags or [])[:8])
         rows += ADMIN_LIST_ROW.format(
-            title=html.escape(p.get("title", "")),
-            description=html.escape((p.get("description") or "")[:220]),
+            title=html.escape(p.title),
+            description=html.escape((p.description or "")[:220]),
             tags=tags,
-            slug=html.escape(p.get("slug", "")),
-            updated_at=html.escape(p.get("updated_at", "")),
+            slug=html.escape(p.slug),
+            updated_at=html.escape(p.updated_at),
         )
 
     def qs(new_page: int) -> str:
@@ -99,12 +94,7 @@ async def admin_new_post(request: Request) -> Response:
         return HTMLResponse("Title is required", status_code=400)
 
     desired_slug = (form.get("slug") or "").strip()
-    if desired_slug:
-        slug = slugify(desired_slug)
-        if post_path(slug).exists():
-            slug = ensure_unique_slug(slug)
-    else:
-        slug = ensure_unique_slug(title)
+    slug = ensure_unique_slug(desired_slug or title)
 
     tags_raw = (form.get("tags") or "").strip()
     tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
@@ -115,7 +105,7 @@ async def admin_new_post(request: Request) -> Response:
         description = strip_tags_keep_text(content_html).strip()[:160]
 
     now = utc_now_iso()
-    post = Post(
+    create_post(
         slug=slug,
         title=title,
         description=description,
@@ -124,7 +114,6 @@ async def admin_new_post(request: Request) -> Response:
         created_at=now,
         updated_at=now,
     )
-    save_post(post)
     return RedirectResponse(url=f"/admin/edit/{slug}?saved=1", status_code=303)
 
 
@@ -134,7 +123,7 @@ async def admin_edit(request: Request) -> Response:
         return auth_resp
 
     slug = request.path_params["slug"]
-    post = get_post_or_none(slug)
+    post = get_post_by_slug(slug)
     if not post:
         return PlainTextResponse("Not found", status_code=404)
 
@@ -163,7 +152,7 @@ async def admin_edit_post(request: Request) -> Response:
         return auth_resp
 
     old_slug = request.path_params["slug"]
-    post = get_post_or_none(old_slug)
+    post = get_post_by_slug(old_slug)
     if not post:
         return PlainTextResponse("Not found", status_code=404)
 
@@ -175,8 +164,8 @@ async def admin_edit_post(request: Request) -> Response:
     desired_slug = (form.get("slug") or "").strip()
     new_slug = slugify(desired_slug) if desired_slug else slugify(title)
 
-    if new_slug != old_slug and post_path(new_slug).exists():
-        new_slug = ensure_unique_slug(new_slug)
+    if new_slug != old_slug:
+        new_slug = ensure_unique_slug(new_slug, exclude_slug=old_slug)
 
     tags_raw = (form.get("tags") or "").strip()
     tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
@@ -186,16 +175,16 @@ async def admin_edit_post(request: Request) -> Response:
     if not description:
         description = strip_tags_keep_text(content_html).strip()[:160]
 
-    post.title = title
-    post.slug = new_slug
-    post.tags = tags
-    post.content_html = content_html
-    post.description = description
-    post.updated_at = utc_now_iso()
-
-    if new_slug != old_slug:
-        shutil.move(str(post_path(old_slug)), str(post_path(new_slug)))
-    save_post(post)
+    updated = update_post(
+        old_slug,
+        new_slug=new_slug,
+        title=title,
+        description=description,
+        content_html=content_html,
+        tags=tags,
+    )
+    if not updated:
+        return PlainTextResponse("Not found", status_code=404)
 
     return RedirectResponse(url=f"/admin/edit/{new_slug}?saved=1", status_code=303)
 
@@ -212,7 +201,7 @@ async def admin_delete(request: Request) -> Response:
 
 async def view_post(request: Request) -> Response:
     slug = request.path_params["slug"]
-    post = get_post_or_none(slug)
+    post = get_post_by_slug(slug)
     if not post:
         return PlainTextResponse("Not found", status_code=404)
 
@@ -392,8 +381,7 @@ async def api_list_posts(request: Request) -> Response:
     q = (request.query_params.get("q") or "").strip()
 
     page_size = min(page_size, 100)
-    posts = [Post.from_dict(p) for p in load_all_posts() if matches_query(p, q)]
-    page_items, total = paginate(posts, page, page_size)
+    page_items, total = list_posts(page, page_size, q)
     body = {
         "page": page,
         "page_size": page_size,
@@ -405,7 +393,7 @@ async def api_list_posts(request: Request) -> Response:
 
 async def api_get_post(request: Request) -> Response:
     slug = request.path_params["slug"]
-    post = get_post_or_none(slug)
+    post = get_post_by_slug(slug)
     if not post:
         return JSONResponse({"error": "not_found"}, status_code=404)
     return JSONResponse(post.to_dict())
@@ -434,18 +422,14 @@ async def api_create_post(request: Request) -> Response:
     if not description:
         description = strip_tags_keep_text(content_html).strip()[:160]
 
-    now = utc_now_iso()
-    post = Post(
+    created = create_post(
         slug=slug,
         title=title,
         description=description,
         content_html=content_html,
         tags=tags,
-        created_at=now,
-        updated_at=now,
     )
-    save_post(post)
-    return JSONResponse(post.to_dict(), status_code=201)
+    return JSONResponse(created.to_dict(), status_code=201)
 
 
 async def api_update_post(request: Request) -> Response:
@@ -454,7 +438,7 @@ async def api_update_post(request: Request) -> Response:
         return auth_resp
 
     slug = request.path_params["slug"]
-    post = get_post_or_none(slug)
+    post = get_post_by_slug(slug)
     if not post:
         return JSONResponse({"error": "not_found"}, status_code=404)
 
@@ -474,9 +458,16 @@ async def api_update_post(request: Request) -> Response:
     if not post.description:
         post.description = strip_tags_keep_text(post.content_html).strip()[:160]
 
-    post.updated_at = utc_now_iso()
-    save_post(post)
-    return JSONResponse(post.to_dict())
+    updated = update_post(
+        slug,
+        title=post.title,
+        description=post.description,
+        content_html=post.content_html,
+        tags=post.tags,
+    )
+    if not updated:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    return JSONResponse(updated.to_dict())
 
 
 async def api_delete_post(request: Request) -> Response:

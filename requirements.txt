@@ -1,3 +1,6 @@
 starlette
 uvicorn
 python-multipart
+SQLAlchemy
+PyMySQL
+redis

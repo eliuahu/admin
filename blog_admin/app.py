@@ -7,6 +7,7 @@ from starlette.responses import RedirectResponse
 from starlette.routing import Route
 
 from . import routes
+from .db import init_db
 
 routes_list = [
     Route("/", lambda request: RedirectResponse("/admin", status_code=303), methods=["GET"]),
@@ -35,4 +36,5 @@ middleware = [
     )
 ]
 
+init_db()
 app = Starlette(debug=True, routes=routes_list, middleware=middleware)

@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import base64
-import html
 import json
 import re
-import shutil
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -127,23 +125,6 @@ def strip_tags_keep_text(s: str) -> str:
     return re.sub(r"<[^>]+>", "", s or "")
 
 
-def ensure_unique_slug(base_slug: str) -> str:
-    s = slugify(base_slug)
-    candidate = s
-    i = 2
-    while post_path(candidate).exists():
-        candidate = f"{s}-{i}"
-        i += 1
-    return candidate
-
-
-def move_post_file(old_slug: str, new_slug: str) -> None:
-    old_path = post_path(old_slug)
-    new_path = post_path(new_slug)
-    if old_path.exists():
-        shutil.move(str(old_path), str(new_path))
-
-
 __all__ = [
     "utc_now_iso",
     "slugify",
@@ -159,8 +140,6 @@ __all__ = [
     "is_basic_auth_valid",
     "require_admin",
     "strip_tags_keep_text",
-    "ensure_unique_slug",
-    "move_post_file",
     "ADMIN_USER",
     "ADMIN_PASS",
     "MAX_PAGE_SIZE",

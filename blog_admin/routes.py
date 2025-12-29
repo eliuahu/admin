@@ -326,15 +326,16 @@ def _parse_consent(value: Any) -> bool:
 
 async def api_feedback(request: Request) -> Response:
     raw_data: Dict[str, Any] = {}
-    upload: UploadFile | None = None
+    uploads: list[UploadFile] = []
     content_type = request.headers.get("content-type", "")
 
     if "multipart/form-data" in content_type:
         form = await request.form()
         raw_data = {k: v for k, v in form.items() if not isinstance(v, UploadFile)}
-        file_candidate = form.get("file") or form.get("attachment")
-        if isinstance(file_candidate, UploadFile) and file_candidate.filename:
-            upload = file_candidate
+        for field in ("file", "attachment"):
+            for maybe_file in form.getlist(field):
+                if isinstance(maybe_file, UploadFile) and maybe_file.filename:
+                    uploads.append(maybe_file)
     else:
         try:
             raw_data = await request.json()
@@ -372,8 +373,12 @@ async def api_feedback(request: Request) -> Response:
 
     try:
         await send_telegram_message(text)
-        if upload:
-            await send_telegram_document(upload, caption=f"Вложение от {full_name}")
+        for idx, upload in enumerate(uploads, start=1):
+            caption_suffix = f" #{idx}" if len(uploads) > 1 else ""
+            await send_telegram_document(
+                upload,
+                caption=f"Вложение{caption_suffix} от {full_name}",
+            )
     except TelegramError as exc:
         status = 400 if str(exc) == "file_too_large" else 503
         return JSONResponse({"error": str(exc)}, status_code=status)
@@ -526,10 +531,25 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                                             "type": "object",
                                             "properties": {
                                                 "file": {
-                                                    "type": "string",
-                                                    "format": "binary",
-                                                    "description": "Необязательное вложение до 30 МБ",
-                                                }
+                                                    "oneOf": [
+                                                        {"type": "string", "format": "binary"},
+                                                        {
+                                                            "type": "array",
+                                                            "items": {"type": "string", "format": "binary"},
+                                                        },
+                                                    ],
+                                                    "description": "Необязательные вложения до 30 МБ каждое",
+                                                },
+                                                "attachment": {
+                                                    "oneOf": [
+                                                        {"type": "string", "format": "binary"},
+                                                        {
+                                                            "type": "array",
+                                                            "items": {"type": "string", "format": "binary"},
+                                                        },
+                                                    ],
+                                                    "description": "Альтернативное имя поля для вложений",
+                                                },
                                             },
                                         },
                                     ]

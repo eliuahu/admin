@@ -88,12 +88,16 @@ async def admin_list(request: Request) -> Response:
         return auth_resp
 
     q = (request.query_params.get("q") or "").strip()
+    tags = [t.strip() for t in request.query_params.getlist("tags") if t.strip()]
+    if not tags:
+        tags_raw = (request.query_params.get("tags") or "").strip()
+        tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
     page = parse_int(request.query_params.get("page"), 1, 1, 10_000)
     page_size = parse_int(
         request.query_params.get("page_size"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE
     )
 
-    page_items, total = list_posts(page, page_size, q)
+    page_items, total = list_posts(page, page_size, q, tags)
     page_count = max(1, (total + page_size - 1) // page_size)
 
     rows = ""
@@ -111,12 +115,15 @@ async def admin_list(request: Request) -> Response:
         qp: List[str] = []
         if q:
             qp.append(f"q={html.escape(q)}")
+        if tags:
+            qp.extend(f"tags={quote(t)}" for t in tags)
         qp.append(f"page={new_page}")
         qp.append(f"page_size={page_size}")
         return "&".join(qp)
 
     body = ADMIN_LIST_BODY.format(
         q=html.escape(q),
+        tags=html.escape(", ".join(tags)),
         rows=rows or "<tr><td colspan='5' class='muted'>No posts.</td></tr>",
         page=page,
         page_count=page_count,
@@ -365,7 +372,24 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                                 "maximum": MAX_PAGE_SIZE,
                             },
                         },
-                        {"name": "q", "in": "query", "schema": {"type": "string"}},
+                        {
+                            "name": "q",
+                            "in": "query",
+                            "description": "Search term matched against title, slug, summary, content, and tags.",
+                            "schema": {"type": "string"},
+                        },
+                        {
+                            "name": "tags",
+                            "in": "query",
+                            "description": "Filter by tags (comma separated or repeated). Matches any tag provided.",
+                            "schema": {"type": "string"},
+                        },
+                        {
+                            "name": "slugs",
+                            "in": "query",
+                            "description": "Limit results to specific post slugs (comma separated or repeated).",
+                            "schema": {"type": "string"},
+                        },
                     ],
                     "responses": {
                         "200": {
@@ -460,8 +484,14 @@ async def api_list_posts(request: Request) -> Response:
         request.query_params.get("page_size"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE
     )
     q = (request.query_params.get("q") or "").strip()
+    tags = [t.strip() for t in request.query_params.getlist("tags") if t.strip()]
+    if not tags:
+        tags_raw = (request.query_params.get("tags") or "").strip()
+        tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
+    slug_filters = request.query_params.getlist("slug") or request.query_params.getlist("slugs")
+    slugs = [s.strip() for s in slug_filters if s.strip()]
 
-    page_items, total = list_posts(page, page_size, q)
+    page_items, total = list_posts(page, page_size, q, tags, slugs)
     body = {
         "page": page,
         "page_size": page_size,

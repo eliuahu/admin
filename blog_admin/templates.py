@@ -56,6 +56,7 @@ ADMIN_LIST_BODY = """
 <div class="topbar">
   <form method="get" action="/admin">
     <input type="text" name="q" placeholder="Search..." value="{q}" />
+    <input type="text" name="tags" placeholder="Tags (comma separated)" value="{tags}" />
     <button type="submit" class="secondary">Search</button>
   </form>
   <div>

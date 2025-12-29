@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import cast, func, or_, select, String
 
+from .cache import cache, CACHE_TTL
 from .db import get_session
 from .models import Post
 from .utils import slugify, utc_now_iso
@@ -28,6 +29,13 @@ def list_posts(page: int, page_size: int, q: str = "") -> Tuple[List[Post], int]
     offset = (page - 1) * page_size
     pattern = f"%{q.lower()}%" if q else None
 
+    cache_key = f"posts:list:q={q}|page={page}|size={page_size}"
+    cached = cache.get(cache_key)
+    if cached:
+        items = [_hydrate_post(item) for item in cached.get("items", [])]
+        total = int(cached.get("total", 0))
+        return items, total
+
     with get_session() as session:
         stmt = select(Post)
         if pattern:
@@ -44,12 +52,25 @@ def list_posts(page: int, page_size: int, q: str = "") -> Tuple[List[Post], int]
         total = session.scalar(count_stmt) or 0
         stmt = stmt.order_by(Post.updated_at.desc(), Post.created_at.desc()).offset(offset).limit(page_size)
         items = session.scalars(stmt).all()
+        cache.set(
+            cache_key,
+            {"items": [p.to_dict() for p in items], "total": total},
+            ttl=CACHE_TTL,
+        )
     return items, total
 
 
 def get_post_by_slug(slug: str) -> Optional[Post]:
+    cache_key = f"posts:detail:{slug}"
+    cached = cache.get(cache_key)
+    if cached:
+        return _hydrate_post(cached)
+
     with get_session() as session:
-        return session.get(Post, slug)
+        post = session.get(Post, slug)
+        if post:
+            cache.set(cache_key, post.to_dict(), ttl=CACHE_TTL)
+        return post
 
 
 def create_post(
@@ -76,6 +97,7 @@ def create_post(
         session.add(post)
         session.commit()
         session.refresh(post)
+        _invalidate_post_caches(slug)
         return post
 
 
@@ -107,6 +129,9 @@ def update_post(
         post.updated_at = utc_now_iso()
         session.commit()
         session.refresh(post)
+        _invalidate_post_caches(slug)
+        if new_slug and new_slug != slug:
+            _invalidate_post_caches(new_slug)
         return post
 
 
@@ -117,7 +142,25 @@ def delete_post(slug: str) -> bool:
             return False
         session.delete(post)
         session.commit()
+        _invalidate_post_caches(slug)
         return True
+
+
+def _hydrate_post(data: Dict[str, object]) -> Post:
+    return Post(
+        slug=str(data.get("slug", "")),
+        title=str(data.get("title", "")),
+        description=str(data.get("description", "")),
+        content_html=str(data.get("content_html", "")),
+        tags=list(data.get("tags") or []),
+        created_at=str(data.get("created_at", "")),
+        updated_at=str(data.get("updated_at", "")),
+    )
+
+
+def _invalidate_post_caches(slug: str) -> None:
+    cache.delete(f"posts:detail:{slug}")
+    cache.invalidate_prefix("posts:list:")
 
 
 __all__ = [

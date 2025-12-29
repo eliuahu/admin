@@ -4,7 +4,7 @@ import html
 from typing import Any, Dict, List
 from urllib.parse import quote
 
-from starlette.datastructures import FormData
+from starlette.datastructures import FormData, UploadFile
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
@@ -36,6 +36,7 @@ from .utils import (
     strip_tags_keep_text,
     utc_now_iso,
 )
+from .telegram import TelegramError, send_telegram_document, send_telegram_message
 
 
 def _safe_next(next_path: str) -> str:
@@ -287,6 +288,73 @@ async def view_post(request: Request) -> Response:
     return HTMLResponse(BASE_HTML.format(title=post.title, head_extra="", body=body))
 
 
+def _ensure_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _parse_consent(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return _ensure_text(value).lower() in {"1", "true", "yes", "y", "да", "on"}
+
+
+async def api_feedback(request: Request) -> Response:
+    raw_data: Dict[str, Any] = {}
+    upload: UploadFile | None = None
+    content_type = request.headers.get("content-type", "")
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        raw_data = {k: v for k, v in form.items() if not isinstance(v, UploadFile)}
+        file_candidate = form.get("file") or form.get("attachment")
+        if isinstance(file_candidate, UploadFile) and file_candidate.filename:
+            upload = file_candidate
+    else:
+        try:
+            raw_data = await request.json()
+        except Exception:
+            raw_data = {}
+
+    full_name = _ensure_text(raw_data.get("full_name") or raw_data.get("name"))
+    email = _ensure_text(raw_data.get("email"))
+    message = _ensure_text(raw_data.get("message"))
+    phone = _ensure_text(raw_data.get("phone") or raw_data.get("phone_number"))
+    call_permission = _ensure_text(
+        raw_data.get("call_permission") or raw_data.get("call_allowed") or raw_data.get("allow_call")
+    )
+    consent_provided = _parse_consent(raw_data.get("personal_data_consent") or raw_data.get("consent"))
+
+    if not full_name or not email or not message:
+        return JSONResponse({"error": "missing_fields"}, status_code=400)
+    if not consent_provided:
+        return JSONResponse({"error": "consent_required"}, status_code=400)
+
+    lines = [
+        "Новое сообщение обратной связи:",
+        f"Имя и фамилия: {full_name}",
+        f"Электронная почта: {email}",
+    ]
+    if call_permission:
+        lines.append(f"Можно перезвонить: {call_permission}")
+    if phone:
+        lines.append(f"Телефон для связи: {phone}")
+    lines.append("Сообщение:")
+    lines.append(message)
+    lines.append("Согласие на обработку персональных данных: получено")
+
+    text = "\n".join(lines)
+
+    try:
+        await send_telegram_message(text)
+        if upload:
+            await send_telegram_document(upload, caption=f"Вложение от {full_name}")
+    except TelegramError as exc:
+        status = 400 if str(exc) == "file_too_large" else 503
+        return JSONResponse({"error": str(exc)}, status_code=status)
+
+    return JSONResponse({"ok": True})
+
+
 def openapi_schema(request: Request) -> Dict[str, Any]:
     base = str(request.base_url).rstrip("/")
     return {
@@ -348,6 +416,29 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                         "tags": {"type": "array", "items": {"type": "string"}},
                     },
                 },
+                "FeedbackRequest": {
+                    "type": "object",
+                    "required": [
+                        "full_name",
+                        "email",
+                        "message",
+                        "personal_data_consent",
+                    ],
+                    "properties": {
+                        "full_name": {"type": "string", "description": "Имя и фамилия"},
+                        "email": {"type": "string", "format": "email"},
+                        "message": {"type": "string"},
+                        "phone": {"type": "string", "description": "Необязательный телефон для связи"},
+                        "call_permission": {
+                            "type": "string",
+                            "description": "Отметка о готовности принять звонок (если поле пришло)",
+                        },
+                        "personal_data_consent": {
+                            "type": "boolean",
+                            "description": "Согласие на обработку персональных данных",
+                        },
+                    },
+                },
             },
         },
         "paths": {
@@ -391,6 +482,39 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                             "description": "OK",
                             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PostListResponse"}}},
                         }
+                    },
+                }
+            },
+            "/api/feedback": {
+                "post": {
+                    "summary": "Отправить сообщение обратной связи в Telegram",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {"schema": {"$ref": "#/components/schemas/FeedbackRequest"}},
+                            "multipart/form-data": {
+                                "schema": {
+                                    "allOf": [
+                                        {"$ref": "#/components/schemas/FeedbackRequest"},
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "file": {
+                                                    "type": "string",
+                                                    "format": "binary",
+                                                    "description": "Необязательное вложение до 30 МБ",
+                                                }
+                                            },
+                                        },
+                                    ]
+                                }
+                            },
+                        },
+                    },
+                    "responses": {
+                        "200": {"description": "Сообщение отправлено"},
+                        "400": {"description": "Некорректные данные или слишком большой файл"},
+                        "503": {"description": "Не удалось отправить сообщение в Telegram"},
                     },
                 }
             },
@@ -670,6 +794,7 @@ __all__ = [
     "swagger_ui_html",
     "serve_openapi",
     "swagger_ui",
+    "api_feedback",
     "api_list_posts",
     "api_get_post",
     "api_create_post",

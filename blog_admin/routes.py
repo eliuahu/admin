@@ -375,7 +375,7 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                         {
                             "name": "q",
                             "in": "query",
-                            "description": "Search term matched against title, slug, summary, content, and tags.",
+                            "description": "Contextual search terms matched across title, slug, summary, content, and tags with tag hits weighted highest.",
                             "schema": {"type": "string"},
                         },
                         {

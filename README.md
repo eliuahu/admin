@@ -55,6 +55,10 @@ To use MySQL with Docker Compose, the `.env` file ships with a ready-to-go DSN:
 BLOG_DATABASE_URL=mysql+pymysql://blog_admin:blog_admin@db:3306/blog_admin?charset=utf8mb4
 ```
 
+Large posts use `LONGTEXT` for the `content_html` column when running on MySQL. If you created tables before this
+change, run an `ALTER TABLE posts MODIFY content_html LONGTEXT` migration to avoid `Data too long` errors when
+importing or creating big articles.
+
 ## Database setup
 
 The app will create its tables automatically on startup, but you can also run the bootstrap script directly:

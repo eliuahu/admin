@@ -22,6 +22,7 @@ routes_list = [
     Route("/p/{slug:str}", routes.view_post, methods=["GET"]),
     Route("/openapi.json", routes.serve_openapi, methods=["GET"]),
     Route("/docs", routes.swagger_ui, methods=["GET"]),
+    Route("/api/feedback", routes.api_feedback, methods=["POST"]),
     Route("/api/search", routes.api_search_posts, methods=["GET"]),
     Route("/api/posts", routes.api_list_posts, methods=["GET"]),
     Route("/api/posts", routes.api_create_post, methods=["POST"]),

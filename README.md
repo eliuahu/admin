@@ -1,6 +1,6 @@
 # Mini Blog Admin
 
-A tiny Starlette-based admin UI and JSON API for managing blog posts stored as JSON files on disk. The code has been split into focused modules under `blog_admin/` for easier navigation and maintenance.
+A tiny Starlette-based admin UI and JSON API for managing blog posts stored in a database. The code has been split into focused modules under `blog_admin/` for easier navigation and maintenance.
 
 ## Project layout
 
@@ -8,7 +8,7 @@ A tiny Starlette-based admin UI and JSON API for managing blog posts stored as J
 - `main.py` — uvicorn entrypoint that exposes `app` from the package.
 - `requirements.txt` — runtime dependencies.
 - `Makefile` — helper commands for installing dependencies and running the server.
-- `posts/` — disk-backed storage for post JSON files (created automatically).
+- `posts/` — legacy disk-backed storage for post JSON files (used by the import script).
 
 ## Setup
 
@@ -38,6 +38,21 @@ Authenticate to the admin UI using HTTP Basic auth. Default credentials:
 
 ## Environment variables
 
-- `BLOG_DATA_DIR` — where post JSON files are stored (defaults to `./posts`).
+- `BLOG_DATA_DIR` — where legacy post JSON files are stored (defaults to `./posts`).
 - `BLOG_ADMIN_USER` / `BLOG_ADMIN_PASS` — HTTP Basic credentials for admin and write APIs.
+- `BLOG_DATABASE_URL` — database URL for SQLAlchemy (defaults to `sqlite:///./blog.db`).
 - `PORT` — override default `8001` when using `make run`.
+
+## Database setup
+
+The app will create its tables automatically on startup, but you can also run the bootstrap script directly:
+
+```bash
+python scripts/bootstrap_db.py
+```
+
+To import existing JSON posts from `BLOG_DATA_DIR` into the database, run:
+
+```bash
+python scripts/import_json_posts.py
+```

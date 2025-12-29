@@ -157,6 +157,14 @@ ADMIN_EDIT_BODY = """
     <label style="margin-top:10px;">Content (HTML)</label>
     <textarea id="content_html" name="content_html" rows="14">{content_html}</textarea>
 
+    <div class="row" style="margin-top:10px;">
+      <div>
+        <label>Published at (ISO 8601)</label>
+        <input type="text" name="created_at" value="{created_at_input}" placeholder="YYYY-MM-DDTHH:MM:SS+00:00" />
+        <div class="muted">Leave blank to keep the current publication date.</div>
+      </div>
+    </div>
+
     <div style="display:flex; gap:10px; margin-top: 12px; flex-wrap:wrap;">
       <button type="submit">Save</button>
       <a href="/admin"><button type="button" class="secondary">Back</button></a>
@@ -164,7 +172,7 @@ ADMIN_EDIT_BODY = """
     </div>
 
     <div class="muted" style="margin-top:10px;">
-      Created: {created_at} • Updated: {updated_at}
+      Created: {created_at_display} • Updated: {updated_at}
     </div>
   </form>
 </div>

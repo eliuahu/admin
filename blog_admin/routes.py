@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+from datetime import datetime, timezone
 from typing import Any, Dict, List
 from urllib.parse import quote
 
@@ -148,7 +149,8 @@ async def admin_new(request: Request) -> Response:
         description="",
         tags="",
         content_html="",
-        created_at="(not saved yet)",
+        created_at_input=html.escape(utc_now_iso()),
+        created_at_display="(not saved yet)",
         updated_at="(not saved yet)",
         maybe_view="",
     )
@@ -176,6 +178,17 @@ async def admin_new_post(request: Request) -> Response:
     if not description:
         description = strip_tags_keep_text(content_html).strip()[:160]
 
+    created_at_input = (form.get("created_at") or "").strip()
+    created_at_iso: str | None = None
+    if created_at_input:
+        try:
+            parsed_created = datetime.fromisoformat(created_at_input)
+        except ValueError:
+            return PlainTextResponse("Invalid created_at format", status_code=400)
+        if parsed_created.tzinfo is None:
+            parsed_created = parsed_created.replace(tzinfo=timezone.utc)
+        created_at_iso = parsed_created.isoformat()
+
     now = utc_now_iso()
     create_post(
         slug=slug,
@@ -183,7 +196,7 @@ async def admin_new_post(request: Request) -> Response:
         description=description,
         content_html=content_html,
         tags=tags,
-        created_at=now,
+        created_at=created_at_iso or now,
         updated_at=now,
     )
     return RedirectResponse(url=f"/admin/edit/{slug}?saved=1", status_code=303)
@@ -211,7 +224,8 @@ async def admin_edit(request: Request) -> Response:
         description=html.escape(post.description),
         tags=html.escape(", ".join(post.tags)),
         content_html=html.escape(post.content_html),
-        created_at=html.escape(post.created_at),
+        created_at_input=html.escape(post.created_at),
+        created_at_display=html.escape(post.created_at),
         updated_at=html.escape(post.updated_at),
         maybe_view=f'<a href="/p/{html.escape(slug)}" target="_blank"><button type="button" class="secondary">View</button></a>',
     )
@@ -247,6 +261,17 @@ async def admin_edit_post(request: Request) -> Response:
     if not description:
         description = strip_tags_keep_text(content_html).strip()[:160]
 
+    created_at_input = (form.get("created_at") or "").strip()
+    created_at_iso: str | None = None
+    if created_at_input:
+        try:
+            parsed_created = datetime.fromisoformat(created_at_input)
+        except ValueError:
+            return PlainTextResponse("Invalid created_at format", status_code=400)
+        if parsed_created.tzinfo is None:
+            parsed_created = parsed_created.replace(tzinfo=timezone.utc)
+        created_at_iso = parsed_created.isoformat()
+
     updated = update_post(
         old_slug,
         new_slug=new_slug,
@@ -254,6 +279,7 @@ async def admin_edit_post(request: Request) -> Response:
         description=description,
         content_html=content_html,
         tags=tags,
+        created_at=created_at_iso,
     )
     if not updated:
         return PlainTextResponse("Not found", status_code=404)

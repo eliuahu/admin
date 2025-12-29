@@ -48,6 +48,8 @@ Authenticate to the admin UI using HTTP Basic auth. Default credentials:
 - `BLOG_CACHE_URL` — cache backend URL (set to `redis://...` for Redis, otherwise in-memory cache is used).
 - `BLOG_CACHE_TTL` — cache lifetime in seconds (defaults to `60`).
 - `PORT` — override default `8001` when using `make run`.
+- `TELEGRAM_BOT_TOKEN` / `TELEGRAM_USER_ID` — credentials for delivering обратная связь messages directly в Telegram.
+- `TELEGRAM_API_BASE` — override Telegram API base URL if needed (defaults to `https://api.telegram.org`).
 
 To use MySQL with Docker Compose, the `.env` file ships with a ready-to-go DSN:
 

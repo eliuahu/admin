@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
 import re
 import time
@@ -9,7 +11,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import RedirectResponse, Response
+from urllib.parse import quote
 
 from .config import ADMIN_PASS, ADMIN_USER, DATA_DIR, MAX_PAGE_SIZE
 
@@ -111,8 +114,13 @@ def is_basic_auth_valid(request: Request) -> bool:
 
 
 def require_admin(request: Request) -> Optional[Response]:
-    if is_basic_auth_valid(request):
+    if is_session_valid(request) or is_basic_auth_valid(request):
         return None
+    if request.url.path.startswith("/admin"):
+        next_path = request.url.path
+        if request.url.query:
+            next_path += f"?{request.url.query}"
+        return RedirectResponse(f"/admin/login?next={quote(next_path)}", status_code=303)
     return Response(
         status_code=401,
         headers={"WWW-Authenticate": 'Basic realm="Blog Admin"'},
@@ -123,6 +131,27 @@ def require_admin(request: Request) -> Optional[Response]:
 
 def strip_tags_keep_text(s: str) -> str:
     return re.sub(r"<[^>]+>", "", s or "")
+
+
+def _session_signature(username: str) -> str:
+    secret = f"{ADMIN_USER}:{ADMIN_PASS}".encode("utf-8")
+    msg = f"{username}:blog-admin".encode("utf-8")
+    return hmac.new(secret, msg, hashlib.sha256).hexdigest()
+
+
+def make_session_cookie() -> str:
+    sig = _session_signature(ADMIN_USER)
+    return f"{ADMIN_USER}:{sig}"
+
+
+def is_session_valid(request: Request) -> bool:
+    cookie = request.cookies.get("admin_session", "")
+    if ":" not in cookie:
+        return False
+    username, sig = cookie.split(":", 1)
+    if username != ADMIN_USER:
+        return False
+    return hmac.compare_digest(sig, _session_signature(username))
 
 
 __all__ = [
@@ -140,6 +169,8 @@ __all__ = [
     "is_basic_auth_valid",
     "require_admin",
     "strip_tags_keep_text",
+    "make_session_cookie",
+    "is_session_valid",
     "ADMIN_USER",
     "ADMIN_PASS",
     "MAX_PAGE_SIZE",

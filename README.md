@@ -61,7 +61,9 @@ importing or creating big articles.
 
 ## Database setup
 
-The app will create its tables automatically on startup, but you can also run the bootstrap script directly:
+The app will create its tables automatically on startup, but you can also run the bootstrap script directly. On MySQL
+this bootstraps new deployments and upgrades an existing `content_html` column to `LONGTEXT` so large posts (including
+embedded images) save without truncation:
 
 ```bash
 python scripts/bootstrap_db.py

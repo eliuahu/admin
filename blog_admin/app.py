@@ -11,6 +11,8 @@ from .db import init_db
 
 routes_list = [
     Route("/", lambda request: RedirectResponse("/admin", status_code=303), methods=["GET"]),
+    Route("/admin/login", routes.admin_login, methods=["GET", "POST"]),
+    Route("/admin/logout", routes.admin_logout, methods=["GET"]),
     Route("/admin", routes.admin_list, methods=["GET"]),
     Route("/admin/new", routes.admin_new, methods=["GET"]),
     Route("/admin/new", routes.admin_new_post, methods=["POST"]),
@@ -20,6 +22,7 @@ routes_list = [
     Route("/p/{slug:str}", routes.view_post, methods=["GET"]),
     Route("/openapi.json", routes.serve_openapi, methods=["GET"]),
     Route("/docs", routes.swagger_ui, methods=["GET"]),
+    Route("/api/search", routes.api_search_posts, methods=["GET"]),
     Route("/api/posts", routes.api_list_posts, methods=["GET"]),
     Route("/api/posts", routes.api_create_post, methods=["POST"]),
     Route("/api/posts/{slug:str}", routes.api_get_post, methods=["GET"]),

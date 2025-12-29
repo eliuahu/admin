@@ -28,6 +28,9 @@ BASE_HTML = """<!doctype html>
     .topbar form {{ display:flex; gap:10px; align-items:center; flex-wrap:wrap; }}
     .flash {{ padding: 10px 12px; border-radius: 10px; background: #fff7d6; border: 1px solid #ffe08a; margin-bottom: 12px; }}
     .preview {{ border:1px solid #eee; border-radius: 12px; padding: 12px; background: #fff; }}
+    .auth-card {{ max-width: 420px; margin: 40px auto; padding: 24px; }}
+    .auth-card h1 {{ margin: 0 0 10px; }}
+    .auth-muted {{ color:#666; font-size: 13px; margin-bottom: 16px; }}
   </style>
   {head_extra}
 </head>
@@ -39,6 +42,7 @@ BASE_HTML = """<!doctype html>
   </div>
   <div class="links">
     <a href="/docs">API Docs</a>
+    <a href="/admin/logout" style="margin-left:12px;">Logout</a>
   </div>
 </header>
 <main>
@@ -51,7 +55,8 @@ BASE_HTML = """<!doctype html>
 ADMIN_LIST_BODY = """
 <div class="topbar">
   <form method="get" action="/admin">
-    <input type="text" name="q" placeholder="Search..." value="{q}" />
+    <input type="text" name="q" placeholder="Search titles, tags, and text..." value="{q}" />
+    <input type="text" name="tags" placeholder="Tags (comma separated)" value="{tags}" />
     <button type="submit" class="secondary">Search</button>
   </form>
   <div>
@@ -80,6 +85,29 @@ ADMIN_LIST_BODY = """
     <a href="/admin?{prev_qs}">Prev</a> |
     <a href="/admin?{next_qs}">Next</a>
   </div>
+</div>
+"""
+
+ADMIN_LOGIN_BODY = """
+<div class="card auth-card">
+  <h1>Welcome back</h1>
+  <div class="auth-muted">Sign in to manage your posts securely.</div>
+  {flash}
+  <form method="post" action="/admin/login">
+    <div>
+      <label>Username</label>
+      <input type="text" name="username" placeholder="admin" required />
+    </div>
+    <div style="margin-top:10px;">
+      <label>Password</label>
+      <input type="password" name="password" placeholder="••••••••" required />
+    </div>
+    <input type="hidden" name="next" value="{next}" />
+    <div style="margin-top:16px; display:flex; gap:10px; align-items:center;">
+      <button type="submit">Sign in</button>
+      <span class="auth-muted">Uses a secure, http-only cookie.</span>
+    </div>
+  </form>
 </div>
 """
 
@@ -180,6 +208,7 @@ TINYMCE_HEAD = """
 
 __all__ = [
     "BASE_HTML",
+    "ADMIN_LOGIN_BODY",
     "ADMIN_LIST_BODY",
     "ADMIN_LIST_ROW",
     "ADMIN_EDIT_BODY",

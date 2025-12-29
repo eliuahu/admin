@@ -6,25 +6,12 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import RedirectResponse
 from starlette.routing import Route
 
-from . import routes
 from .db import init_db
+from .web import ROUTES
 
 routes_list = [
     Route("/", lambda request: RedirectResponse("/admin", status_code=303), methods=["GET"]),
-    Route("/admin", routes.admin_list, methods=["GET"]),
-    Route("/admin/new", routes.admin_new, methods=["GET"]),
-    Route("/admin/new", routes.admin_new_post, methods=["POST"]),
-    Route("/admin/edit/{slug:str}", routes.admin_edit, methods=["GET"]),
-    Route("/admin/edit/{slug:str}", routes.admin_edit_post, methods=["POST"]),
-    Route("/admin/delete/{slug:str}", routes.admin_delete, methods=["GET"]),
-    Route("/p/{slug:str}", routes.view_post, methods=["GET"]),
-    Route("/openapi.json", routes.serve_openapi, methods=["GET"]),
-    Route("/docs", routes.swagger_ui, methods=["GET"]),
-    Route("/api/posts", routes.api_list_posts, methods=["GET"]),
-    Route("/api/posts", routes.api_create_post, methods=["POST"]),
-    Route("/api/posts/{slug:str}", routes.api_get_post, methods=["GET"]),
-    Route("/api/posts/{slug:str}", routes.api_update_post, methods=["PUT"]),
-    Route("/api/posts/{slug:str}", routes.api_delete_post, methods=["DELETE"]),
+    *ROUTES,
 ]
 
 middleware = [

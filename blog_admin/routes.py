@@ -354,12 +354,12 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
             "/api/search": {
                 "get": {
                     "summary": "Search posts",
-                    "description": "Optimized for the site frontend: contextual scoring across title, slug, summary, content, and tags with tag and title hits weighted highest.",
+                    "description": "Optimized for the site frontend: contextual scoring across title, slug, summary, content, and tags with case-insensitive, keyboard-layout tolerant matching and higher weights for title/tag hits.",
                     "parameters": [
                         {
                             "name": "query",
                             "in": "query",
-                            "description": "Free-text search across titles and tags (alias: q).",
+                            "description": "Free-text search across titles, tags, summaries, and full content (alias: q).",
                             "schema": {"type": "string"},
                         },
                         {
@@ -418,7 +418,7 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                         {
                             "name": "q",
                             "in": "query",
-                            "description": "Contextual search terms matched across title, slug, summary, content, and tags with tag hits weighted highest.",
+                            "description": "Contextual search terms matched across title, slug, summary, content, and tags with case-insensitive, keyboard-layout tolerant matching and higher weight for title/tag hits.",
                             "schema": {"type": "string"},
                         },
                         {

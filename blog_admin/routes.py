@@ -7,6 +7,7 @@ from starlette.datastructures import FormData
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
+from .config import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from .models import Post
 from .repository import (
     create_post,
@@ -27,7 +28,9 @@ async def admin_list(request: Request) -> Response:
 
     q = (request.query_params.get("q") or "").strip()
     page = parse_int(request.query_params.get("page"), 1, 1, 10_000)
-    page_size = parse_int(request.query_params.get("page_size"), 10, 1, 50)
+    page_size = parse_int(
+        request.query_params.get("page_size"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE
+    )
 
     page_items, total = list_posts(page, page_size, q)
     page_count = max(1, (total + page_size - 1) // page_size)
@@ -284,8 +287,23 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                 "get": {
                     "summary": "List posts (summary only)",
                     "parameters": [
-                        {"name": "page", "in": "query", "schema": {"type": "integer", "default": 1}},
-                        {"name": "page_size", "in": "query", "schema": {"type": "integer", "default": 10}},
+                        {
+                            "name": "page",
+                            "in": "query",
+                            "description": "Page number (starts at 1).",
+                            "schema": {"type": "integer", "default": 1, "minimum": 1},
+                        },
+                        {
+                            "name": "page_size",
+                            "in": "query",
+                            "description": f"Items per page (max {MAX_PAGE_SIZE}).",
+                            "schema": {
+                                "type": "integer",
+                                "default": DEFAULT_PAGE_SIZE,
+                                "minimum": 1,
+                                "maximum": MAX_PAGE_SIZE,
+                            },
+                        },
                         {"name": "q", "in": "query", "schema": {"type": "string"}},
                     ],
                     "responses": {
@@ -377,10 +395,11 @@ def swagger_ui(request: Request) -> Response:
 
 async def api_list_posts(request: Request) -> Response:
     page = parse_int(request.query_params.get("page"), 1, 1, 10_000)
-    page_size = parse_int(request.query_params.get("page_size"), 10, 1, 50)
+    page_size = parse_int(
+        request.query_params.get("page_size"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE
+    )
     q = (request.query_params.get("q") or "").strip()
 
-    page_size = min(page_size, 100)
     page_items, total = list_posts(page, page_size, q)
     body = {
         "page": page,

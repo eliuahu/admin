@@ -375,10 +375,12 @@ async def api_feedback(request: Request) -> Response:
         await send_telegram_message(text)
         for idx, upload in enumerate(uploads, start=1):
             caption_suffix = f" #{idx}" if len(uploads) > 1 else ""
-            await send_telegram_document(
-                upload,
-                caption=f"Вложение{caption_suffix} от {full_name}",
-            )
+            caption_lines = [f"Вложение{caption_suffix} от {full_name}", f"Email: {email}"]
+            if phone:
+                caption_lines.append(f"Телефон: {phone}")
+            if call_permission:
+                caption_lines.append(f"Можно перезвонить: {call_permission}")
+            await send_telegram_document(upload, caption="\n".join(caption_lines))
     except TelegramError as exc:
         status = 400 if str(exc) == "file_too_large" else 503
         return JSONResponse({"error": str(exc)}, status_code=status)

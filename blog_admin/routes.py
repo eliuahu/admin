@@ -376,6 +376,7 @@ async def api_feedback(request: Request) -> Response:
         for idx, upload in enumerate(uploads, start=1):
             caption_suffix = f" #{idx}" if len(uploads) > 1 else ""
             caption_lines = [f"Вложение{caption_suffix} от {full_name}", f"Email: {email}"]
+            caption_lines.append(f"Сообщение: {message}")
             if phone:
                 caption_lines.append(f"Телефон: {phone}")
             if call_permission:

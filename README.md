@@ -1,6 +1,6 @@
 # Mini Blog Admin
 
-A tiny Starlette-based admin UI and JSON API for managing blog posts stored as JSON files on disk. The code has been split into focused modules under `blog_admin/` for easier navigation and maintenance.
+A tiny Starlette-based admin UI and JSON API for managing blog posts stored in a database. The code has been split into focused modules under `blog_admin/` for easier navigation and maintenance.
 
 ## Project layout
 
@@ -8,7 +8,7 @@ A tiny Starlette-based admin UI and JSON API for managing blog posts stored as J
 - `main.py` — uvicorn entrypoint that exposes `app` from the package.
 - `requirements.txt` — runtime dependencies.
 - `Makefile` — helper commands for installing dependencies and running the server.
-- `posts/` — disk-backed storage for post JSON files (created automatically).
+- `posts/` — legacy disk-backed storage for post JSON files (used by the import script).
 
 ## Setup
 
@@ -16,6 +16,10 @@ A tiny Starlette-based admin UI and JSON API for managing blog posts stored as J
 2. Install dependencies:
    ```bash
    make install
+   ```
+3. Copy the example environment file and adjust values if necessary:
+   ```bash
+   cp .env.example .env
    ```
 
 ## Running the server
@@ -38,6 +42,46 @@ Authenticate to the admin UI using HTTP Basic auth. Default credentials:
 
 ## Environment variables
 
-- `BLOG_DATA_DIR` — where post JSON files are stored (defaults to `./posts`).
+- `BLOG_DATA_DIR` — where legacy post JSON files are stored (defaults to `./posts`).
 - `BLOG_ADMIN_USER` / `BLOG_ADMIN_PASS` — HTTP Basic credentials for admin and write APIs.
+- `BLOG_DATABASE_URL` — database URL for SQLAlchemy (defaults to `sqlite:///./blog.db`).
+- `BLOG_CACHE_URL` — cache backend URL (set to `redis://...` for Redis, otherwise in-memory cache is used).
+- `BLOG_CACHE_TTL` — cache lifetime in seconds (defaults to `60`).
 - `PORT` — override default `8001` when using `make run`.
+
+To use MySQL with Docker Compose, the `.env` file ships with a ready-to-go DSN:
+
+```
+BLOG_DATABASE_URL=mysql+pymysql://blog_admin:blog_admin@db:3306/blog_admin?charset=utf8mb4
+```
+
+## Database setup
+
+The app will create its tables automatically on startup, but you can also run the bootstrap script directly:
+
+```bash
+python scripts/bootstrap_db.py
+```
+
+To import existing JSON posts from `BLOG_DATA_DIR` into the database, run:
+
+```bash
+python scripts/import_json_posts.py
+```
+
+## Caching
+
+Read-heavy endpoints leverage a small cache layer. By default an in-memory cache is used. To maximize throughput set
+`BLOG_CACHE_URL` to a Redis connection string (for example `redis://localhost:6379/0`) or the Compose-provided
+`redis://redis:6379/0`, and optionally tune `BLOG_CACHE_TTL`.
+
+## Docker Compose
+
+An optional `docker-compose.yml` is provided to spin up the app alongside MySQL and Redis.
+
+```bash
+cp .env.example .env
+docker-compose up --build
+```
+
+The services map the application to `http://localhost:8001` and expose MySQL on `localhost:3306` with the credentials defined in `.env` and Redis on `localhost:6379`.

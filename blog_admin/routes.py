@@ -351,6 +351,49 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
             },
         },
         "paths": {
+            "/api/search": {
+                "get": {
+                    "summary": "Search posts",
+                    "description": "Optimized for the site frontend: contextual scoring across title, slug, summary, content, and tags with tag and title hits weighted highest.",
+                    "parameters": [
+                        {
+                            "name": "query",
+                            "in": "query",
+                            "description": "Free-text search across titles and tags (alias: q).",
+                            "schema": {"type": "string"},
+                        },
+                        {
+                            "name": "page",
+                            "in": "query",
+                            "description": "Page number (starts at 1).",
+                            "schema": {"type": "integer", "default": 1, "minimum": 1},
+                        },
+                        {
+                            "name": "page_size",
+                            "in": "query",
+                            "description": f"Items per page (max {MAX_PAGE_SIZE}).",
+                            "schema": {
+                                "type": "integer",
+                                "default": DEFAULT_PAGE_SIZE,
+                                "minimum": 1,
+                                "maximum": MAX_PAGE_SIZE,
+                            },
+                        },
+                        {
+                            "name": "tags",
+                            "in": "query",
+                            "description": "Optional tag filter (comma separated or repeated). Matches any tag provided.",
+                            "schema": {"type": "string"},
+                        },
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PostListResponse"}}},
+                        }
+                    },
+                }
+            },
             "/api/posts": {
                 "get": {
                     "summary": "List posts (summary only)",
@@ -493,6 +536,29 @@ async def api_list_posts(request: Request) -> Response:
 
     page_items, total = list_posts(page, page_size, q, tags, slugs)
     body = {
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "items": [p.to_summary() for p in page_items],
+    }
+    return JSONResponse(body)
+
+
+async def api_search_posts(request: Request) -> Response:
+    query = (request.query_params.get("query") or request.query_params.get("q") or "").strip()
+    page = parse_int(request.query_params.get("page"), 1, 1, 10_000)
+    page_size = parse_int(
+        request.query_params.get("page_size"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE
+    )
+
+    tags = [t.strip() for t in request.query_params.getlist("tags") if t.strip()]
+    if not tags:
+        tags_raw = (request.query_params.get("tags") or "").strip()
+        tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
+
+    page_items, total = list_posts(page, page_size, query, tags)
+    body = {
+        "query": query,
         "page": page,
         "page_size": page_size,
         "total": total,

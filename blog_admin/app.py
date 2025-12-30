@@ -7,6 +7,7 @@ from starlette.responses import RedirectResponse
 from starlette.routing import Route
 
 from . import routes
+from . import config
 from .db import init_db
 
 routes_list = [
@@ -34,7 +35,7 @@ routes_list = [
 middleware = [
     Middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=config.CORS_ALLOWED_ORIGINS,
         allow_methods=["*"],
         allow_headers=["*"],
     )

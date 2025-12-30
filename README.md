@@ -47,6 +47,7 @@ Authenticate to the admin UI using HTTP Basic auth. Default credentials:
 - `BLOG_DATABASE_URL` — database URL for SQLAlchemy (defaults to `sqlite:///./blog.db`).
 - `BLOG_CACHE_URL` — cache backend URL (set to `redis://...` for Redis, otherwise in-memory cache is used).
 - `BLOG_CACHE_TTL` — cache lifetime in seconds (defaults to `60`).
+- `BLOG_CORS_ORIGINS` — comma-separated origins allowed to call the API (defaults to `https://tevenix.ru`, `https://www.tevenix.ru`, `https://tevenix.com`, `https://www.tevenix.com`, and `https://api.tevenix.com`).
 - `PORT` — override default `8001` when using `make run`.
 - `TELEGRAM_BOT_TOKEN` / `TELEGRAM_USER_ID` — credentials for delivering обратная связь messages directly в Telegram.
 - `TELEGRAM_API_BASE` — override Telegram API base URL if needed (defaults to `https://api.telegram.org`).

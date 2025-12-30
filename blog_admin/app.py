@@ -6,8 +6,11 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import RedirectResponse
 from starlette.routing import Route
 
-from . import routes
 from .db import init_db
+from . import config
+
+init_db()
+from . import routes
 
 routes_list = [
     Route("/", lambda request: RedirectResponse("/admin", status_code=303), methods=["GET"]),
@@ -34,11 +37,10 @@ routes_list = [
 middleware = [
     Middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=config.CORS_ALLOWED_ORIGINS,
         allow_methods=["*"],
         allow_headers=["*"],
     )
 ]
 
-init_db()
 app = Starlette(debug=True, routes=routes_list, middleware=middleware)

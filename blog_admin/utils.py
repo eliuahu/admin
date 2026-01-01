@@ -3,11 +3,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import html
 import json
 import re
 import time
 from datetime import datetime, timezone
-from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -17,6 +17,34 @@ from starlette.responses import RedirectResponse, Response
 from urllib.parse import quote
 
 from .config import ADMIN_PASS, ADMIN_USER, DATA_DIR, MAX_PAGE_SIZE
+
+ALLOWED_HTML_TAGS = {
+    "h2",
+    "h3",
+    "p",
+    "ul",
+    "ol",
+    "li",
+    "strong",
+    "em",
+    "blockquote",
+    "code",
+    "pre",
+    "a",
+    "img",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "th",
+    "td",
+    "br",
+}
+
+ALLOWED_HTML_ATTRS = {
+    "a": {"href", "title"},
+    "img": {"src", "alt"},
+}
 
 _slug_re = re.compile(r"[^a-z0-9]+")
 
@@ -163,71 +191,76 @@ def strip_tags_keep_text(s: str) -> str:
     return re.sub(r"<[^>]+>", "", s or "")
 
 
+def _is_allowed_href(href: str) -> bool:
+    href = (href or "").strip().lower()
+    return href.startswith("http://") or href.startswith("https://") or href.startswith("mailto:")
+
+
+def _is_allowed_src(src: str) -> bool:
+    src = (src or "").strip().lower()
+    return src.startswith("http://") or src.startswith("https://")
+
+
 class _HTMLSanitizer(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
-        self._output: List[str] = []
+        self.output: List[str] = []
 
-    def handle_starttag(self, tag: str, attrs: List[tuple[str, str | None]]) -> None:
-        self._output.append(self._serialize_tag(tag, attrs, self_closing=False))
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+        if tag not in ALLOWED_HTML_TAGS:
+            return
 
-    def handle_startendtag(self, tag: str, attrs: List[tuple[str, str | None]]) -> None:
-        self._output.append(self._serialize_tag(tag, attrs, self_closing=True))
+        allowed_attrs = ALLOWED_HTML_ATTRS.get(tag, set())
+        cleaned_attrs: List[Tuple[str, str]] = []
+        for name, value in attrs:
+            if name not in allowed_attrs or value is None:
+                continue
+            if name.lower().startswith("on"):
+                continue
+            if tag == "a" and name == "href" and not _is_allowed_href(value):
+                continue
+            if tag == "img" and name == "src" and not _is_allowed_src(value):
+                continue
+            cleaned_attrs.append((name, value))
+
+        if tag == "a":
+            cleaned_attrs.append(("rel", "nofollow noopener noreferrer"))
+        if tag == "img" and not any(name == "alt" for name, _ in cleaned_attrs):
+            return
+
+        attr_str = "".join(
+            f' {name}="{html.escape(value, quote=True)}"' for name, value in cleaned_attrs
+        )
+        self.output.append(f"<{tag}{attr_str}>")
 
     def handle_endtag(self, tag: str) -> None:
-        if tag not in ALLOWED_TAGS:
-            raise ValueError("disallowed_tag")
-        self._output.append(f"</{tag}>")
+        if tag in ALLOWED_HTML_TAGS:
+            self.output.append(f"</{tag}>")
 
     def handle_data(self, data: str) -> None:
-        self._output.append(escape(data))
+        self.output.append(html.escape(data))
 
-    def _serialize_tag(self, tag: str, attrs: List[tuple[str, str | None]], *, self_closing: bool) -> str:
-        if tag not in ALLOWED_TAGS:
-            raise ValueError("disallowed_tag")
+    def handle_entityref(self, name: str) -> None:
+        self.output.append(f"&{name};")
 
-        allowed_attrs = ALLOWED_ATTRS.get(tag, set())
-        clean_attrs: dict[str, str] = {}
-        for name, value in attrs:
-            attr = (name or "").lower()
-            if attr.startswith("on") or attr == "style":
-                raise ValueError("disallowed_attr")
-            if attr not in allowed_attrs:
-                continue
-            if value is None:
-                continue
-            val = str(value).strip()
-            if attr in {"href", "src"}:
-                if ":" in val:
-                    scheme = val.split(":", 1)[0].lower()
-                    if scheme and scheme not in SAFE_PROTOCOLS:
-                        raise ValueError("invalid_scheme")
-            clean_attrs[attr] = val
-
-        if tag == "img" and "alt" not in clean_attrs:
-            raise ValueError("img_alt_required")
-        if tag == "a":
-            rel_val = clean_attrs.get("rel", "")
-            rel_parts = {p for p in rel_val.split() if p}
-            rel_parts.update(["nofollow", "noopener", "noreferrer"])
-            clean_attrs["rel"] = " ".join(sorted(rel_parts))
-
-        attrs_serialized = "".join(
-            f' {attr}="{escape(val, quote=True)}"' for attr, val in clean_attrs.items() if val is not None
-        )
-        if self_closing:
-            return f"<{tag}{attrs_serialized}/>"
-        return f"<{tag}{attrs_serialized}>"
-
-    def get_html(self) -> str:
-        return "".join(self._output)
+    def handle_charref(self, name: str) -> None:
+        self.output.append(f"&#{name};")
 
 
-def sanitize_content_html(html_input: str) -> str:
+def sanitize_html(raw_html: str) -> str:
     parser = _HTMLSanitizer()
-    parser.feed(html_input or "")
+    parser.feed(raw_html or "")
     parser.close()
-    return parser.get_html()
+    return "".join(parser.output)
+
+
+def split_csv(value: str) -> List[str]:
+    parts = [part.strip() for part in (value or "").split(",")]
+    return [p for p in parts if p]
+
+
+def validate_slug_format(slug: str) -> bool:
+    return bool(re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug or ""))
 
 
 def _session_signature(username: str) -> str:
@@ -266,9 +299,13 @@ __all__ = [
     "is_basic_auth_valid",
     "require_admin",
     "strip_tags_keep_text",
-    "sanitize_content_html",
+    "sanitize_html",
+    "split_csv",
+    "validate_slug_format",
     "make_session_cookie",
     "is_session_valid",
+    "ALLOWED_HTML_TAGS",
+    "ALLOWED_HTML_ATTRS",
     "ADMIN_USER",
     "ADMIN_PASS",
     "MAX_PAGE_SIZE",

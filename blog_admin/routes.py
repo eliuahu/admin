@@ -1180,6 +1180,42 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                         },
                     ]
                 },
+                "PortfolioMaterial": {
+                    "type": "object",
+                    "required": [
+                        "slug",
+                        "title",
+                        "summary",
+                        "content_html",
+                        "taxonomy_slugs",
+                        "seo_title",
+                        "seo_description",
+                        "status",
+                        "published_at",
+                        "created_at",
+                        "updated_at",
+                    ],
+                    "properties": {
+                        "slug": {"type": "string"},
+                        "title": {"type": "string"},
+                        "summary": {"type": "string"},
+                        "content_html": {"type": "string"},
+                        "taxonomy_slugs": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Associated taxonomy slugs",
+                        },
+                        "seo_title": {"type": "string"},
+                        "seo_description": {"type": "string"},
+                        "status": {
+                            "type": "string",
+                            "enum": ["draft", "published", "archived"],
+                        },
+                        "published_at": {"type": "string"},
+                        "created_at": {"type": "string"},
+                        "updated_at": {"type": "string"},
+                    },
+                },
                 "PostListResponse": {
                     "type": "object",
                     "required": ["page", "page_size", "total", "items"],
@@ -1564,6 +1600,28 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                         "401": {"description": "Unauthorized"},
                     },
                 },
+            },
+            "/media/{slug}": {
+                "get": {
+                    "summary": "Get portfolio material by slug",
+                    "description": "Returns published portfolio material content. Draft and archived items are available with Basic Auth.",
+                    "parameters": [
+                        {
+                            "name": "slug",
+                            "in": "path",
+                            "required": True,
+                            "schema": {"type": "string"},
+                        }
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PortfolioMaterial"}}},
+                        },
+                        "404": {"description": "Not found"},
+                    },
+                    "security": [{"basicAuth": []}],
+                }
             },
             "/api/posts/{slug}": {
                 "get": {

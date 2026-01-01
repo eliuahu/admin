@@ -44,4 +44,60 @@ class Post(Base):
         }
 
 
-__all__ = ["Base", "Post"]
+class PortfolioMaterial(Base):
+    __tablename__ = "portfolio_materials"
+
+    slug: Mapped[str] = mapped_column(String(200), primary_key=True)
+    title: Mapped[str] = mapped_column(String(500))
+    summary: Mapped[str] = mapped_column(Text)
+    content_html: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), "mysql"))
+    taxonomy_slugs: Mapped[List[str]] = mapped_column(JSON, default=list)
+    seo_title: Mapped[str] = mapped_column(String(500))
+    seo_description: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(40))
+    published_at: Mapped[str] = mapped_column(String(40))
+    created_at: Mapped[str] = mapped_column(String(40))
+    updated_at: Mapped[str] = mapped_column(String(40))
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "slug": self.slug,
+            "title": self.title,
+            "summary": self.summary,
+            "content_html": self.content_html,
+            "taxonomy_slugs": self.taxonomy_slugs or [],
+            "seo_title": self.seo_title,
+            "seo_description": self.seo_description,
+            "status": self.status,
+            "published_at": self.published_at,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+
+class Taxonomy(Base):
+    __tablename__ = "taxonomies"
+
+    slug: Mapped[str] = mapped_column(String(200), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text)
+    seo_title: Mapped[str] = mapped_column(String(500))
+    seo_description: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(40))
+    created_at: Mapped[str] = mapped_column(String(40))
+    updated_at: Mapped[str] = mapped_column(String(40))
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "slug": self.slug,
+            "name": self.name,
+            "description": self.description,
+            "seo_title": self.seo_title,
+            "seo_description": self.seo_description,
+            "status": self.status,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+
+__all__ = ["Base", "Post", "PortfolioMaterial", "Taxonomy"]

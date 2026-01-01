@@ -3,11 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 
 from .cache import CACHE_TTL, cache
 from .db import get_session
-from .models import PortfolioMaterial, Post, Taxonomy
+from .models import Material, PortfolioMaterial, Post, Taxonomy
 from .search import SearchEngine, SearchHit
 from .utils import sanitize_content_html, slugify, utc_now_iso
 

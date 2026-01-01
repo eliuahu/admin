@@ -21,6 +21,16 @@ from .repository import (
     create_post,
     delete_post,
     ensure_unique_slug,
+    create_material,
+    update_material,
+    delete_material,
+    list_materials,
+    get_material,
+    create_taxonomy,
+    update_taxonomy,
+    delete_taxonomy,
+    list_taxonomies,
+    get_taxonomy,
     get_post_by_slug,
     list_posts,
     update_post,
@@ -777,6 +787,53 @@ async def api_get_post(request: Request) -> Response:
     return JSONResponse(post.to_dict())
 
 
+def _material_filters_from_request(request: Request) -> Dict[str, Any]:
+    filters: Dict[str, Any] = {}
+    for key in ("type", "industry", "solution", "technology", "service"):
+        val = request.query_params.getlist(key)
+        if val:
+            filters[key] = val if len(val) > 1 else val[0]
+    return filters
+
+
+async def api_public_taxonomies(request: Request) -> Response:
+    type_param = (request.query_params.get("type") or "").strip() or None
+    items = list_taxonomies(active_only=True, type_=type_param)
+    return JSONResponse([t.to_dict() for t in items])
+
+
+async def api_public_materials(request: Request) -> Response:
+    page = parse_int(request.query_params.get("page"), 1, 1, 10_000)
+    page_size = parse_int(request.query_params.get("page_size"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE)
+    q = (request.query_params.get("q") or "").strip()
+    filters = _material_filters_from_request(request)
+    items, total = list_materials(page=page, page_size=page_size, filters=filters, include_unpublished=False, q=q)
+    body = {
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "items": [m.to_summary() for m in items],
+    }
+    return JSONResponse(body)
+
+
+async def api_public_material_detail(request: Request) -> Response:
+    slug = request.path_params["slug"]
+    material = get_material(slug, published_only=True)
+    if not material:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    return JSONResponse(material.to_dict())
+
+
+async def api_public_taxonomy_detail(request: Request) -> Response:
+    type_ = request.path_params["type"]
+    slug = request.path_params["slug"]
+    item = get_taxonomy(type_, slug)
+    if not item or not item.is_active:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    return JSONResponse(item.to_dict())
+
+
 async def api_create_post(request: Request) -> Response:
     auth_resp = require_admin(request)
     if auth_resp:
@@ -846,6 +903,97 @@ async def api_update_post(request: Request) -> Response:
     if not updated:
         return JSONResponse({"error": "not_found"}, status_code=404)
     return JSONResponse(updated.to_dict())
+
+
+async def api_admin_create_material(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+    data = await request.json()
+    try:
+        material = create_material(data)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return JSONResponse(material.to_dict(), status_code=201)
+
+
+async def api_admin_update_material(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+    data = await request.json()
+    slug = request.path_params["slug"]
+    try:
+        updated = update_material(slug, data)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    if not updated:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    return JSONResponse(updated.to_dict())
+
+
+async def api_admin_delete_material(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+    slug = request.path_params["slug"]
+    deleted = delete_material(slug)
+    if not deleted:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    return JSONResponse({"ok": True})
+
+
+async def api_admin_list_materials(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+    page = parse_int(request.query_params.get("page"), 1, 1, 10_000)
+    page_size = parse_int(request.query_params.get("page_size"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE)
+    filters = _material_filters_from_request(request)
+    q = (request.query_params.get("q") or "").strip()
+    items, total = list_materials(page=page, page_size=page_size, filters=filters, include_unpublished=True, q=q)
+    return JSONResponse({"page": page, "page_size": page_size, "total": total, "items": [m.to_dict() for m in items]})
+
+
+async def api_admin_create_taxonomy(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+    data = await request.json()
+    try:
+        item = create_taxonomy(data)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return JSONResponse(item.to_dict(), status_code=201)
+
+
+async def api_admin_update_taxonomy(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+    data = await request.json()
+    taxonomy_id = parse_int(request.path_params["taxonomy_id"], 0, 0, 1_000_000)
+    try:
+        item = update_taxonomy(taxonomy_id, data)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    if not item:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    return JSONResponse(item.to_dict())
+
+
+async def api_admin_delete_taxonomy(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+    taxonomy_id = parse_int(request.path_params["taxonomy_id"], 0, 0, 1_000_000)
+    try:
+        deleted = delete_taxonomy(taxonomy_id)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    if not deleted:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    return JSONResponse({"ok": True})
 
 
 async def api_delete_post(request: Request) -> Response:

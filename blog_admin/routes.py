@@ -449,6 +449,178 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                         "updated_at": {"type": "string"},
                     },
                 },
+                "MaterialSummary": {
+                    "type": "object",
+                    "required": [
+                        "slug",
+                        "title",
+                        "description",
+                        "tags",
+                        "taxonomy_slugs",
+                        "created_at",
+                        "updated_at",
+                    ],
+                    "properties": {
+                        "slug": {"type": "string"},
+                        "title": {"type": "string"},
+                        "description": {"type": "string"},
+                        "tags": {"type": "array", "items": {"type": "string"}},
+                        "taxonomy_slugs": {"type": "array", "items": {"type": "string"}},
+                        "cover_url": {"type": "string", "format": "uri"},
+                        "created_at": {"type": "string"},
+                        "updated_at": {"type": "string"},
+                    },
+                },
+                "Material": {
+                    "allOf": [
+                        {"$ref": "#/components/schemas/MaterialSummary"},
+                        {
+                            "type": "object",
+                            "properties": {
+                                "content_html": {"type": "string"},
+                                "media": {
+                                    "type": "array",
+                                    "items": {"$ref": "#/components/schemas/Media"},
+                                },
+                            },
+                        },
+                    ]
+                },
+                "Taxonomy": {
+                    "type": "object",
+                    "required": ["slug", "title"],
+                    "properties": {
+                        "slug": {"type": "string"},
+                        "title": {"type": "string"},
+                        "description": {"type": "string"},
+                        "parent_slug": {"type": "string", "description": "Parent taxonomy slug"},
+                    },
+                },
+                "Media": {
+                    "type": "object",
+                    "required": ["slug", "title", "url", "created_at"],
+                    "properties": {
+                        "slug": {"type": "string"},
+                        "title": {"type": "string"},
+                        "description": {"type": "string"},
+                        "url": {"type": "string", "format": "uri"},
+                        "mime_type": {"type": "string"},
+                        "created_at": {"type": "string"},
+                        "updated_at": {"type": "string"},
+                    },
+                },
+                "MaterialListResponse": {
+                    "type": "object",
+                    "required": ["page", "page_size", "total", "items"],
+                    "properties": {
+                        "page": {"type": "integer"},
+                        "page_size": {"type": "integer"},
+                        "total": {"type": "integer"},
+                        "items": {"type": "array", "items": {"$ref": "#/components/schemas/MaterialSummary"}},
+                    },
+                },
+                "MaterialDetailResponse": {
+                    "type": "object",
+                    "required": ["item"],
+                    "properties": {"item": {"$ref": "#/components/schemas/Material"}},
+                },
+                "TaxonomyListResponse": {
+                    "type": "object",
+                    "required": ["page", "page_size", "total", "items"],
+                    "properties": {
+                        "page": {"type": "integer"},
+                        "page_size": {"type": "integer"},
+                        "total": {"type": "integer"},
+                        "items": {"type": "array", "items": {"$ref": "#/components/schemas/Taxonomy"}},
+                    },
+                },
+                "TaxonomyDetailResponse": {
+                    "type": "object",
+                    "required": ["item"],
+                    "properties": {"item": {"$ref": "#/components/schemas/Taxonomy"}},
+                },
+                "MediaListResponse": {
+                    "type": "object",
+                    "required": ["page", "page_size", "total", "items"],
+                    "properties": {
+                        "page": {"type": "integer"},
+                        "page_size": {"type": "integer"},
+                        "total": {"type": "integer"},
+                        "items": {"type": "array", "items": {"$ref": "#/components/schemas/Media"}},
+                    },
+                },
+                "MediaDetailResponse": {
+                    "type": "object",
+                    "required": ["item"],
+                    "properties": {"item": {"$ref": "#/components/schemas/Media"}},
+                },
+                "CreateMaterialRequest": {
+                    "type": "object",
+                    "required": ["title"],
+                    "properties": {
+                        "title": {"type": "string"},
+                        "slug": {"type": "string"},
+                        "description": {"type": "string"},
+                        "content_html": {"type": "string"},
+                        "tags": {"type": "array", "items": {"type": "string"}},
+                        "taxonomy_slugs": {"type": "array", "items": {"type": "string"}},
+                        "cover_url": {"type": "string", "format": "uri"},
+                        "media_slugs": {"type": "array", "items": {"type": "string"}},
+                    },
+                },
+                "UpdateMaterialRequest": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "slug": {"type": "string"},
+                        "description": {"type": "string"},
+                        "content_html": {"type": "string"},
+                        "tags": {"type": "array", "items": {"type": "string"}},
+                        "taxonomy_slugs": {"type": "array", "items": {"type": "string"}},
+                        "cover_url": {"type": "string", "format": "uri"},
+                        "media_slugs": {"type": "array", "items": {"type": "string"}},
+                    },
+                },
+                "CreateTaxonomyRequest": {
+                    "type": "object",
+                    "required": ["title", "slug"],
+                    "properties": {
+                        "title": {"type": "string"},
+                        "slug": {"type": "string"},
+                        "description": {"type": "string"},
+                        "parent_slug": {"type": "string"},
+                    },
+                },
+                "UpdateTaxonomyRequest": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "slug": {"type": "string"},
+                        "description": {"type": "string"},
+                        "parent_slug": {"type": "string"},
+                    },
+                },
+                "CreateMediaRequest": {
+                    "type": "object",
+                    "required": ["title", "url"],
+                    "properties": {
+                        "title": {"type": "string"},
+                        "slug": {"type": "string"},
+                        "description": {"type": "string"},
+                        "url": {"type": "string", "format": "uri"},
+                        "mime_type": {"type": "string"},
+                    },
+                },
+                "UpdateMediaRequest": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "slug": {"type": "string"},
+                        "description": {"type": "string"},
+                        "url": {"type": "string", "format": "uri"},
+                        "mime_type": {"type": "string"},
+                    },
+                },
                 "Post": {
                     "allOf": [
                         {"$ref": "#/components/schemas/PostSummary"},
@@ -515,6 +687,183 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
             },
         },
         "paths": {
+            "/api/portfolio/materials": {
+                "get": {
+                    "summary": "List public portfolio materials",
+                    "parameters": [
+                        {
+                            "name": "page",
+                            "in": "query",
+                            "description": "Page number (starts at 1).",
+                            "schema": {"type": "integer", "default": 1, "minimum": 1},
+                        },
+                        {
+                            "name": "page_size",
+                            "in": "query",
+                            "description": f"Items per page (max {MAX_PAGE_SIZE}).",
+                            "schema": {
+                                "type": "integer",
+                                "default": DEFAULT_PAGE_SIZE,
+                                "minimum": 1,
+                                "maximum": MAX_PAGE_SIZE,
+                            },
+                        },
+                        {
+                            "name": "tags",
+                            "in": "query",
+                            "description": "Optional tag filter (comma separated or repeated). Matches any tag provided.",
+                            "schema": {"type": "string"},
+                        },
+                        {
+                            "name": "taxonomy",
+                            "in": "query",
+                            "description": "Limit to a specific taxonomy slug (comma separated or repeated).",
+                            "schema": {"type": "string"},
+                        },
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/MaterialListResponse"}
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+            "/api/portfolio/materials/{slug}": {
+                "get": {
+                    "summary": "Get public portfolio material",
+                    "parameters": [
+                        {"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/MaterialDetailResponse"}
+                                }
+                            },
+                        },
+                        "404": {"description": "Not Found"},
+                    },
+                }
+            },
+            "/api/portfolio/taxonomies": {
+                "get": {
+                    "summary": "List public portfolio taxonomies",
+                    "parameters": [
+                        {
+                            "name": "page",
+                            "in": "query",
+                            "description": "Page number (starts at 1).",
+                            "schema": {"type": "integer", "default": 1, "minimum": 1},
+                        },
+                        {
+                            "name": "page_size",
+                            "in": "query",
+                            "description": f"Items per page (max {MAX_PAGE_SIZE}).",
+                            "schema": {
+                                "type": "integer",
+                                "default": DEFAULT_PAGE_SIZE,
+                                "minimum": 1,
+                                "maximum": MAX_PAGE_SIZE,
+                            },
+                        },
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/TaxonomyListResponse"}
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+            "/api/portfolio/taxonomies/{slug}": {
+                "get": {
+                    "summary": "Get public portfolio taxonomy",
+                    "parameters": [
+                        {"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/TaxonomyDetailResponse"}
+                                }
+                            },
+                        },
+                        "404": {"description": "Not Found"},
+                    },
+                }
+            },
+            "/api/portfolio/media": {
+                "get": {
+                    "summary": "List public media assets",
+                    "parameters": [
+                        {
+                            "name": "page",
+                            "in": "query",
+                            "description": "Page number (starts at 1).",
+                            "schema": {"type": "integer", "default": 1, "minimum": 1},
+                        },
+                        {
+                            "name": "page_size",
+                            "in": "query",
+                            "description": f"Items per page (max {MAX_PAGE_SIZE}).",
+                            "schema": {
+                                "type": "integer",
+                                "default": DEFAULT_PAGE_SIZE,
+                                "minimum": 1,
+                                "maximum": MAX_PAGE_SIZE,
+                            },
+                        },
+                        {
+                            "name": "tags",
+                            "in": "query",
+                            "description": "Optional tag filter (comma separated or repeated). Matches any tag provided.",
+                            "schema": {"type": "string"},
+                        },
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/MediaListResponse"}
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+            "/api/portfolio/media/{slug}": {
+                "get": {
+                    "summary": "Get public media asset",
+                    "parameters": [
+                        {"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/MediaDetailResponse"}
+                                }
+                            },
+                        },
+                        "404": {"description": "Not Found"},
+                    },
+                }
+            },
             "/api/search": {
                 "get": {
                     "summary": "Search posts",
@@ -695,6 +1044,351 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                     "security": [{"basicAuth": []}],
                     "parameters": [{"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}],
                     "responses": {"200": {"description": "OK"}, "401": {"description": "Unauthorized"}, "404": {"description": "Not Found"}},
+                },
+            },
+            "/api/admin/portfolio/materials": {
+                "get": {
+                    "summary": "List portfolio materials (admin)",
+                    "security": [{"basicAuth": []}],
+                    "parameters": [
+                        {
+                            "name": "page",
+                            "in": "query",
+                            "description": "Page number (starts at 1).",
+                            "schema": {"type": "integer", "default": 1, "minimum": 1},
+                        },
+                        {
+                            "name": "page_size",
+                            "in": "query",
+                            "description": f"Items per page (max {MAX_PAGE_SIZE}).",
+                            "schema": {
+                                "type": "integer",
+                                "default": DEFAULT_PAGE_SIZE,
+                                "minimum": 1,
+                                "maximum": MAX_PAGE_SIZE,
+                            },
+                        },
+                        {
+                            "name": "q",
+                            "in": "query",
+                            "description": "Search by title, description, or slug.",
+                            "schema": {"type": "string"},
+                        },
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/MaterialListResponse"}
+                                }
+                            },
+                        },
+                        "401": {"description": "Unauthorized"},
+                    },
+                },
+                "post": {
+                    "summary": "Create portfolio material",
+                    "security": [{"basicAuth": []}],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateMaterialRequest"}}},
+                    },
+                    "responses": {
+                        "201": {
+                            "description": "Created",
+                            "content": {
+                                "application/json": {"schema": {"$ref": "#/components/schemas/MaterialDetailResponse"}}
+                            },
+                        },
+                        "400": {"description": "Bad Request"},
+                        "401": {"description": "Unauthorized"},
+                    },
+                },
+            },
+            "/api/admin/portfolio/materials/{slug}": {
+                "get": {
+                    "summary": "Get portfolio material (admin)",
+                    "security": [{"basicAuth": []}],
+                    "parameters": [
+                        {"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/MaterialDetailResponse"}
+                                }
+                            },
+                        },
+                        "401": {"description": "Unauthorized"},
+                        "404": {"description": "Not Found"},
+                    },
+                },
+                "put": {
+                    "summary": "Update portfolio material",
+                    "security": [{"basicAuth": []}],
+                    "parameters": [
+                        {"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}
+                    ],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UpdateMaterialRequest"}}},
+                    },
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/MaterialDetailResponse"}
+                                }
+                            },
+                        },
+                        "400": {"description": "Bad Request"},
+                        "401": {"description": "Unauthorized"},
+                        "404": {"description": "Not Found"},
+                    },
+                },
+                "delete": {
+                    "summary": "Delete portfolio material",
+                    "security": [{"basicAuth": []}],
+                    "parameters": [
+                        {"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}
+                    ],
+                    "responses": {
+                        "200": {"description": "OK"},
+                        "401": {"description": "Unauthorized"},
+                        "404": {"description": "Not Found"},
+                    },
+                },
+            },
+            "/api/admin/portfolio/taxonomies": {
+                "get": {
+                    "summary": "List portfolio taxonomies (admin)",
+                    "security": [{"basicAuth": []}],
+                    "parameters": [
+                        {
+                            "name": "page",
+                            "in": "query",
+                            "description": "Page number (starts at 1).",
+                            "schema": {"type": "integer", "default": 1, "minimum": 1},
+                        },
+                        {
+                            "name": "page_size",
+                            "in": "query",
+                            "description": f"Items per page (max {MAX_PAGE_SIZE}).",
+                            "schema": {
+                                "type": "integer",
+                                "default": DEFAULT_PAGE_SIZE,
+                                "minimum": 1,
+                                "maximum": MAX_PAGE_SIZE,
+                            },
+                        },
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/TaxonomyListResponse"}
+                                }
+                            },
+                        },
+                        "401": {"description": "Unauthorized"},
+                    },
+                },
+                "post": {
+                    "summary": "Create portfolio taxonomy",
+                    "security": [{"basicAuth": []}],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateTaxonomyRequest"}}},
+                    },
+                    "responses": {
+                        "201": {
+                            "description": "Created",
+                            "content": {
+                                "application/json": {"schema": {"$ref": "#/components/schemas/TaxonomyDetailResponse"}}
+                            },
+                        },
+                        "400": {"description": "Bad Request"},
+                        "401": {"description": "Unauthorized"},
+                    },
+                },
+            },
+            "/api/admin/portfolio/taxonomies/{slug}": {
+                "get": {
+                    "summary": "Get portfolio taxonomy (admin)",
+                    "security": [{"basicAuth": []}],
+                    "parameters": [
+                        {"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/TaxonomyDetailResponse"}
+                                }
+                            },
+                        },
+                        "401": {"description": "Unauthorized"},
+                        "404": {"description": "Not Found"},
+                    },
+                },
+                "put": {
+                    "summary": "Update portfolio taxonomy",
+                    "security": [{"basicAuth": []}],
+                    "parameters": [
+                        {"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}
+                    ],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UpdateTaxonomyRequest"}}},
+                    },
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/TaxonomyDetailResponse"}
+                                }
+                            },
+                        },
+                        "400": {"description": "Bad Request"},
+                        "401": {"description": "Unauthorized"},
+                        "404": {"description": "Not Found"},
+                    },
+                },
+                "delete": {
+                    "summary": "Delete portfolio taxonomy",
+                    "security": [{"basicAuth": []}],
+                    "parameters": [
+                        {"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}
+                    ],
+                    "responses": {
+                        "200": {"description": "OK"},
+                        "401": {"description": "Unauthorized"},
+                        "404": {"description": "Not Found"},
+                    },
+                },
+            },
+            "/api/admin/portfolio/media": {
+                "get": {
+                    "summary": "List media assets (admin)",
+                    "security": [{"basicAuth": []}],
+                    "parameters": [
+                        {
+                            "name": "page",
+                            "in": "query",
+                            "description": "Page number (starts at 1).",
+                            "schema": {"type": "integer", "default": 1, "minimum": 1},
+                        },
+                        {
+                            "name": "page_size",
+                            "in": "query",
+                            "description": f"Items per page (max {MAX_PAGE_SIZE}).",
+                            "schema": {
+                                "type": "integer",
+                                "default": DEFAULT_PAGE_SIZE,
+                                "minimum": 1,
+                                "maximum": MAX_PAGE_SIZE,
+                            },
+                        },
+                        {
+                            "name": "q",
+                            "in": "query",
+                            "description": "Search by title or slug.",
+                            "schema": {"type": "string"},
+                        },
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/MediaListResponse"}
+                                }
+                            },
+                        },
+                        "401": {"description": "Unauthorized"},
+                    },
+                },
+                "post": {
+                    "summary": "Create media asset",
+                    "security": [{"basicAuth": []}],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateMediaRequest"}}},
+                    },
+                    "responses": {
+                        "201": {
+                            "description": "Created",
+                            "content": {
+                                "application/json": {"schema": {"$ref": "#/components/schemas/MediaDetailResponse"}}
+                            },
+                        },
+                        "400": {"description": "Bad Request"},
+                        "401": {"description": "Unauthorized"},
+                    },
+                },
+            },
+            "/api/admin/portfolio/media/{slug}": {
+                "get": {
+                    "summary": "Get media asset (admin)",
+                    "security": [{"basicAuth": []}],
+                    "parameters": [
+                        {"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/MediaDetailResponse"}
+                                }
+                            },
+                        },
+                        "401": {"description": "Unauthorized"},
+                        "404": {"description": "Not Found"},
+                    },
+                },
+                "put": {
+                    "summary": "Update media asset",
+                    "security": [{"basicAuth": []}],
+                    "parameters": [
+                        {"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}
+                    ],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UpdateMediaRequest"}}},
+                    },
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/MediaDetailResponse"}
+                                }
+                            },
+                        },
+                        "400": {"description": "Bad Request"},
+                        "401": {"description": "Unauthorized"},
+                        "404": {"description": "Not Found"},
+                    },
+                },
+                "delete": {
+                    "summary": "Delete media asset",
+                    "security": [{"basicAuth": []}],
+                    "parameters": [
+                        {"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}
+                    ],
+                    "responses": {
+                        "200": {"description": "OK"},
+                        "401": {"description": "Unauthorized"},
+                        "404": {"description": "Not Found"},
+                    },
                 },
             },
         },

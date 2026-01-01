@@ -118,11 +118,12 @@ class SearchEngine:
         tag_tokens: Set[str] = set()
         for tag in post.tags or []:
             tag_tokens.update(self.normalizer.tokenize(str(tag)))
+        description = getattr(post, "description", "") or getattr(post, "excerpt", "")
         content_text = strip_tags_keep_text(post.content_html)
-        content_tokens = set(self.normalizer.tokenize(" ".join([post.description, content_text])))
+        content_tokens = set(self.normalizer.tokenize(" ".join([description, content_text])))
         slug_tokens = set(self.normalizer.tokenize(post.slug))
 
-        combined_text = " ".join([post.title, post.slug, post.description, content_text, " ".join(post.tags or [])]).lower()
+        combined_text = " ".join([post.title, post.slug, description, content_text, " ".join(post.tags or [])]).lower()
 
         return SearchDocument(
             slug=post.slug,

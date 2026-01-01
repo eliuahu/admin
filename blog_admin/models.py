@@ -100,4 +100,9 @@ class Taxonomy(Base):
         }
 
 
-__all__ = ["Base", "Post", "PortfolioMaterial", "Taxonomy"]
+# ``Material`` is kept as a compatibility alias because some older code paths
+# still reference the shorter name when rebuilding indexes during app startup.
+Material = PortfolioMaterial
+
+
+__all__ = ["Base", "Post", "PortfolioMaterial", "Material", "Taxonomy"]

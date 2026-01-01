@@ -21,18 +21,18 @@ def test_public_material_listing_and_detail(app_client):
     created = app_client.post("/api/admin/materials", json=payload, headers=_admin_headers())
     assert created.status_code == 201
 
-    listing = app_client.get("/api/public/materials")
+    listing = app_client.get("/api/portfolio/materials")
     assert listing.status_code == 200
     listing_body = listing.json()
     assert listing_body["total"] == 1
     assert listing_body["items"][0]["slug"] == payload["slug"]
 
-    detail = app_client.get(f"/api/public/materials/{payload['slug']}")
+    detail = app_client.get(f"/api/portfolio/materials/{payload['slug']}")
     assert detail.status_code == 200
     assert detail.json()["slug"] == payload["slug"]
 
 
 def test_public_taxonomies_endpoint(app_client):
-    response = app_client.get("/api/public/taxonomies")
+    response = app_client.get("/api/portfolio/taxonomies")
     assert response.status_code == 200
     assert response.json() == []

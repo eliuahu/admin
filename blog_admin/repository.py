@@ -3,11 +3,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .cache import CACHE_TTL, cache
 from .db import get_session
-from .models import Post
+from .models import PortfolioMaterial, Post, Taxonomy
+
+# ``Material`` is kept as a compatibility alias because some older code paths
+# still reference the shorter name when rebuilding indexes during app startup.
+Material = PortfolioMaterial
 from .search import SearchEngine, SearchHit
 from .utils import slugify, utc_now_iso
 
@@ -202,6 +206,222 @@ class PostService:
 post_service = PostService()
 
 
+class PortfolioMaterialService:
+    VALID_STATUSES = {"draft", "published", "archived"}
+
+    def list_materials(self, page: int, page_size: int) -> Tuple[List[PortfolioMaterial], int]:
+        offset = (page - 1) * page_size
+        with get_session() as session:
+            total = session.scalar(select(func.count()).select_from(PortfolioMaterial)) or 0
+            materials = (
+                session.query(PortfolioMaterial)
+                .order_by(PortfolioMaterial.updated_at.desc())
+                .offset(offset)
+                .limit(page_size)
+                .all()
+            )
+        return materials, int(total)
+
+    def get_material_by_slug(self, slug: str) -> Optional[PortfolioMaterial]:
+        with get_session() as session:
+            return session.get(PortfolioMaterial, slug)
+
+    def create_material(
+        self,
+        *,
+        slug: str,
+        title: str,
+        summary: str,
+        content_html: str,
+        taxonomy_slugs: List[str],
+        seo_title: str,
+        seo_description: str,
+        status: str,
+        published_at: str,
+    ) -> PortfolioMaterial:
+        now = utc_now_iso()
+        material = PortfolioMaterial(
+            slug=slug,
+            title=title,
+            summary=summary,
+            content_html=content_html,
+            taxonomy_slugs=taxonomy_slugs,
+            seo_title=seo_title,
+            seo_description=seo_description,
+            status=status,
+            published_at=published_at,
+            created_at=now,
+            updated_at=now,
+        )
+        with get_session() as session:
+            session.add(material)
+            session.commit()
+            session.refresh(material)
+        return material
+
+    def update_material(
+        self,
+        slug: str,
+        *,
+        new_slug: Optional[str] = None,
+        title: Optional[str] = None,
+        summary: Optional[str] = None,
+        content_html: Optional[str] = None,
+        taxonomy_slugs: Optional[List[str]] = None,
+        seo_title: Optional[str] = None,
+        seo_description: Optional[str] = None,
+        status: Optional[str] = None,
+        published_at: Optional[str] = None,
+    ) -> Optional[PortfolioMaterial]:
+        with get_session() as session:
+            material = session.get(PortfolioMaterial, slug)
+            if not material:
+                return None
+
+            if new_slug and new_slug != material.slug:
+                material.slug = new_slug
+            if title is not None:
+                material.title = title
+            if summary is not None:
+                material.summary = summary
+            if content_html is not None:
+                material.content_html = content_html
+            if taxonomy_slugs is not None:
+                material.taxonomy_slugs = taxonomy_slugs
+            if seo_title is not None:
+                material.seo_title = seo_title
+            if seo_description is not None:
+                material.seo_description = seo_description
+            if status is not None:
+                material.status = status
+            if published_at is not None:
+                material.published_at = published_at
+
+            material.updated_at = utc_now_iso()
+            session.commit()
+            session.refresh(material)
+            return material
+
+    def delete_material(self, slug: str) -> bool:
+        with get_session() as session:
+            material = session.get(PortfolioMaterial, slug)
+            if not material:
+                return False
+            session.delete(material)
+            session.commit()
+            return True
+
+    def ensure_unique_slug(self, base_slug: str, *, exclude_slug: Optional[str] = None) -> str:
+        slug = slugify(base_slug)
+        candidate = slug
+        i = 2
+        with get_session() as session:
+            while True:
+                existing = session.get(PortfolioMaterial, candidate)
+                if not existing or candidate == exclude_slug:
+                    return candidate
+                candidate = f"{slug}-{i}"
+                i += 1
+
+
+class TaxonomyService:
+    VALID_STATUSES = {"draft", "published", "archived"}
+
+    def list_taxonomies(self) -> List[Taxonomy]:
+        with get_session() as session:
+            return session.query(Taxonomy).order_by(Taxonomy.name.asc()).all()
+
+    def get_taxonomy(self, slug: str) -> Optional[Taxonomy]:
+        with get_session() as session:
+            return session.get(Taxonomy, slug)
+
+    def create_taxonomy(
+        self,
+        *,
+        slug: str,
+        name: str,
+        description: str,
+        seo_title: str,
+        seo_description: str,
+        status: str,
+    ) -> Taxonomy:
+        now = utc_now_iso()
+        taxonomy = Taxonomy(
+            slug=slug,
+            name=name,
+            description=description,
+            seo_title=seo_title,
+            seo_description=seo_description,
+            status=status,
+            created_at=now,
+            updated_at=now,
+        )
+        with get_session() as session:
+            session.add(taxonomy)
+            session.commit()
+            session.refresh(taxonomy)
+        return taxonomy
+
+    def update_taxonomy(
+        self,
+        slug: str,
+        *,
+        new_slug: Optional[str] = None,
+        name: Optional[str] = None,
+        description: Optional[str] = None,
+        seo_title: Optional[str] = None,
+        seo_description: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> Optional[Taxonomy]:
+        with get_session() as session:
+            taxonomy = session.get(Taxonomy, slug)
+            if not taxonomy:
+                return None
+
+            if new_slug and new_slug != taxonomy.slug:
+                taxonomy.slug = new_slug
+            if name is not None:
+                taxonomy.name = name
+            if description is not None:
+                taxonomy.description = description
+            if seo_title is not None:
+                taxonomy.seo_title = seo_title
+            if seo_description is not None:
+                taxonomy.seo_description = seo_description
+            if status is not None:
+                taxonomy.status = status
+
+            taxonomy.updated_at = utc_now_iso()
+            session.commit()
+            session.refresh(taxonomy)
+            return taxonomy
+
+    def delete_taxonomy(self, slug: str) -> bool:
+        with get_session() as session:
+            taxonomy = session.get(Taxonomy, slug)
+            if not taxonomy:
+                return False
+            session.delete(taxonomy)
+            session.commit()
+            return True
+
+    def ensure_unique_slug(self, base_slug: str, *, exclude_slug: Optional[str] = None) -> str:
+        slug = slugify(base_slug)
+        candidate = slug
+        i = 2
+        with get_session() as session:
+            while True:
+                existing = session.get(Taxonomy, candidate)
+                if not existing or candidate == exclude_slug:
+                    return candidate
+                candidate = f"{slug}-{i}"
+                i += 1
+
+
+portfolio_material_service = PortfolioMaterialService()
+taxonomy_service = TaxonomyService()
+
+
 list_posts = post_service.list_posts
 get_post_by_slug = post_service.get_post_by_slug
 create_post = post_service.create_post
@@ -209,6 +429,20 @@ update_post = post_service.update_post
 delete_post = post_service.delete_post
 ensure_unique_slug = post_service.ensure_unique_slug
 rebuild_search_index = post_service.rebuild_search_index
+
+list_materials = portfolio_material_service.list_materials
+get_material_by_slug = portfolio_material_service.get_material_by_slug
+create_material = portfolio_material_service.create_material
+update_material = portfolio_material_service.update_material
+delete_material = portfolio_material_service.delete_material
+ensure_unique_material_slug = portfolio_material_service.ensure_unique_slug
+
+list_taxonomies = taxonomy_service.list_taxonomies
+get_taxonomy = taxonomy_service.get_taxonomy
+create_taxonomy = taxonomy_service.create_taxonomy
+update_taxonomy = taxonomy_service.update_taxonomy
+delete_taxonomy = taxonomy_service.delete_taxonomy
+ensure_unique_taxonomy_slug = taxonomy_service.ensure_unique_slug
 
 
 __all__ = [
@@ -222,4 +456,18 @@ __all__ = [
     "ensure_unique_slug",
     "rebuild_search_index",
     "post_service",
+    "portfolio_material_service",
+    "taxonomy_service",
+    "list_materials",
+    "get_material_by_slug",
+    "create_material",
+    "update_material",
+    "delete_material",
+    "ensure_unique_material_slug",
+    "list_taxonomies",
+    "get_taxonomy",
+    "create_taxonomy",
+    "update_taxonomy",
+    "delete_taxonomy",
+    "ensure_unique_taxonomy_slug",
 ]

@@ -28,6 +28,7 @@ from .repository import (
     ensure_unique_material_slug,
     ensure_unique_taxonomy_slug,
     get_post_by_slug,
+    get_material,
     get_material_by_slug,
     get_taxonomy,
     list_materials,
@@ -1983,10 +1984,40 @@ async def api_get_post(request: Request) -> Response:
 
 def _material_filters_from_request(request: Request) -> Dict[str, Any]:
     filters: Dict[str, Any] = {}
-    for key in ("type", "industry", "solution", "technology", "service"):
-        val = request.query_params.getlist(key)
-        if val:
-            filters[key] = val if len(val) > 1 else val[0]
+
+    def _collect_values(*names: str) -> List[str]:
+        collected: List[str] = []
+        for name in names:
+            collected.extend([t.strip() for t in request.query_params.getlist(name) if t.strip()])
+            raw = (request.query_params.get(name) or "").strip()
+            collected.extend([part.strip() for part in raw.split(",") if part.strip()])
+        return [val for val in collected if val]
+
+    taxonomy_filters: List[str] = []
+    # Support both singular and plural query params (with or without [] suffix)
+    for names in (
+        ("industry", "industries", "industries[]"),
+        ("solution", "solutions", "solutions[]"),
+        ("technology", "technologies", "technologies[]"),
+        ("service", "services", "services[]"),
+    ):
+        values = _collect_values(*names)
+        if values:
+            taxonomy_filters.extend(values)
+
+    tags = _collect_values("tags")
+    taxonomy_filters.extend(tags)
+
+    explicit_taxonomy = _collect_values("taxonomy")
+    taxonomy_filters.extend(explicit_taxonomy)
+
+    if taxonomy_filters:
+        filters["taxonomy_slugs"] = taxonomy_filters
+
+    q_type = _collect_values("type")
+    if q_type:
+        filters["type"] = q_type if len(q_type) > 1 else q_type[0]
+
     return filters
 
 
@@ -2022,8 +2053,8 @@ async def api_public_material_detail(request: Request) -> Response:
 async def api_public_taxonomy_detail(request: Request) -> Response:
     type_ = request.path_params["type"]
     slug = request.path_params["slug"]
-    item = get_taxonomy(type_, slug)
-    if not item or not item.is_active:
+    item = get_taxonomy(slug)
+    if not item or (type_ and not item.slug.startswith(f"{type_}-")) or not item.is_active:
         return JSONResponse({"error": "not_found"}, status_code=404)
     return JSONResponse(item.to_dict())
 

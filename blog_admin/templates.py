@@ -233,7 +233,7 @@ ADMIN_MATERIAL_LIST_BODY = """
 ADMIN_MATERIAL_LIST_ROW = """
 <tr>
   <td>
-    <div><strong>{title}</strong></div>
+    <div><strong>{title}</strong> <span class="pill">{type}</span></div>
     <div class="muted">SEO: {seo_title}</div>
     <div>{taxonomies}</div>
   </td>
@@ -264,31 +264,12 @@ ADMIN_MATERIAL_EDIT_BODY = """
 
     <div class="row">
       <div>
-        <label>Summary *</label>
-        <textarea name="summary" rows="3" required>{summary}</textarea>
+        <label>Type *</label>
+        <select name="type">
+          <option value="case_study" {type_case_selected}>Case study</option>
+          <option value="solution" {type_solution_selected}>Solution</option>
+        </select>
       </div>
-      <div>
-        <label>Taxonomy slugs</label>
-        <input type="text" name="taxonomy_slugs" value="{taxonomy_slugs}" placeholder="design, analytics" />
-        <div class="muted">Comma separated slugs linked to this material.</div>
-      </div>
-    </div>
-
-    <label style="margin-top:10px;">Content (HTML)</label>
-    <textarea id="material_content_html" name="content_html" rows="14">{content_html}</textarea>
-
-    <div class="row" style="margin-top:10px;">
-      <div>
-        <label>SEO title *</label>
-        <input type="text" name="seo_title" value="{seo_title}" required />
-      </div>
-      <div>
-        <label>SEO description *</label>
-        <input type="text" name="seo_description" value="{seo_description}" required />
-      </div>
-    </div>
-
-    <div class="row" style="margin-top:10px;">
       <div>
         <label>Status *</label>
         <select name="status" required>
@@ -299,6 +280,82 @@ ADMIN_MATERIAL_EDIT_BODY = """
         <label>Published at (ISO 8601)</label>
         <input type="text" name="published_at" value="{published_at}" placeholder="YYYY-MM-DDTHH:MM:SS+00:00" />
         <div class="muted">Controls when the material is visible.</div>
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <label>Excerpt *</label>
+        <textarea name="excerpt" rows="3" required>{excerpt}</textarea>
+      </div>
+      <div>
+        <label>Cover image URL</label>
+        <input type="text" name="cover_image" value="{cover_image}" placeholder="https://..." />
+        <label>Cover alt text</label>
+        <input type="text" name="cover_alt" value="{cover_alt}" placeholder="Alt text required if image set" />
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <label>Industries</label>
+        <input type="text" name="industries" value="{industries}" placeholder="fintech, retail" />
+      </div>
+      <div>
+        <label>Solutions</label>
+        <input type="text" name="solutions" value="{solutions}" placeholder="data-engineering" />
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <label>Technologies</label>
+        <input type="text" name="technologies" value="{technologies}" placeholder="python, spark" />
+      </div>
+      <div>
+        <label>Services</label>
+        <input type="text" name="services" value="{services}" placeholder="consulting" />
+      </div>
+    </div>
+
+    <label style="margin-top:10px;">Content (HTML)</label>
+    <textarea id="material_content_html" name="content_html" rows="14">{content_html}</textarea>
+
+    <div class="row" style="margin-top:10px;">
+      <div>
+        <label>SEO title *</label>
+        <input type="text" name="meta_title" value="{meta_title}" required />
+      </div>
+      <div>
+        <label>SEO description *</label>
+        <input type="text" name="meta_description" value="{meta_description}" required />
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:10px;">
+      <div>
+        <label>Canonical URL</label>
+        <input type="text" name="canonical" value="{canonical}" />
+      </div>
+      <div>
+        <label>OG image URL</label>
+        <input type="text" name="og_image" value="{og_image}" />
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:10px;">
+      <div>
+        <label>Results (JSON)</label>
+        <textarea name="results" rows="3" placeholder='[{"label":"ROI","value":120,"unit":"%"}]'>{results}</textarea>
+      </div>
+      <div>
+        <label>Client name</label>
+        <input type="text" name="client_name" value="{client_name}" />
+        <label>Project duration</label>
+        <input type="text" name="project_duration" value="{project_duration}" />
+        <label>Team size</label>
+        <input type="number" name="team_size" value="{team_size}" />
+        <label><input type="checkbox" name="client_hidden" {client_hidden_checked}/> Hide client</label>
       </div>
     </div>
 
@@ -364,6 +421,25 @@ ADMIN_TAXONOMY_EDIT_BODY = """
   <form method="post" action="{action}">
     <div class="row">
       <div>
+        <label>Type *</label>
+        <select name="type">
+          <option value="industry" {type_industry_selected}>Industry</option>
+          <option value="solution" {type_solution_selected}>Solution</option>
+          <option value="technology" {type_technology_selected}>Technology</option>
+          <option value="service" {type_service_selected}>Service</option>
+        </select>
+      </div>
+      <div>
+        <label>Sort order</label>
+        <input type="number" name="sort_order" value="{sort_order}" />
+      </div>
+      <div style="align-self:flex-end;">
+        <label><input type="checkbox" name="is_active" {is_active_checked}/> Active</label>
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
         <label>Name *</label>
         <input type="text" name="name" value="{name}" required />
       </div>
@@ -384,6 +460,17 @@ ADMIN_TAXONOMY_EDIT_BODY = """
       <div>
         <label>SEO description *</label>
         <input type="text" name="seo_description" value="{seo_description}" required />
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:10px;">
+      <div>
+        <label>SEO H1</label>
+        <input type="text" name="seo_h1" value="{seo_h1}" />
+      </div>
+      <div>
+        <label>Canonical URL</label>
+        <input type="text" name="canonical" value="{canonical}" />
       </div>
     </div>
 

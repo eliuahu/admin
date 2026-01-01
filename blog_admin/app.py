@@ -56,6 +56,19 @@ routes_list = [
     Route("/api/posts/{slug:str}", routes.api_get_post, methods=["GET"]),
     Route("/api/posts/{slug:str}", routes.api_update_post, methods=["PUT"]),
     Route("/api/posts/{slug:str}", routes.api_delete_post, methods=["DELETE"]),
+    # Public portfolio routes (new) and backwards-compatible aliases
+    Route("/api/portfolio/taxonomies", routes.api_public_taxonomies, methods=["GET"]),
+    Route(
+        "/api/portfolio/taxonomies/{type:str}/{slug:str}",
+        routes.api_public_taxonomy_detail,
+        methods=["GET"],
+    ),
+    Route("/api/portfolio/materials", routes.api_public_materials, methods=["GET"]),
+    Route(
+        "/api/portfolio/materials/{slug:str}",
+        routes.api_public_material_detail,
+        methods=["GET"],
+    ),
     Route("/api/public/taxonomies", routes.api_public_taxonomies, methods=["GET"]),
     Route("/api/public/taxonomies/{type:str}/{slug:str}", routes.api_public_taxonomy_detail, methods=["GET"]),
     Route("/api/public/materials", routes.api_public_materials, methods=["GET"]),

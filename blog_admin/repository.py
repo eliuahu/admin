@@ -772,9 +772,16 @@ class PortfolioMaterialService:
 class TaxonomyService:
     VALID_STATUSES = {"draft", "published", "archived"}
 
-    def list_taxonomies(self) -> List[Taxonomy]:
+    def list_taxonomies(self, *, active_only: bool = False, type_: str | None = None) -> List[Taxonomy]:
         with get_session() as session:
-            return session.query(Taxonomy).order_by(Taxonomy.name.asc()).all()
+            query = session.query(Taxonomy)
+            if active_only:
+                query = query.filter(Taxonomy.status == "published")
+            # ``type_`` is optional; if provided, filter by slug prefix to keep compatibility
+            # with callers that namespace slugs by type.
+            if type_:
+                query = query.filter(Taxonomy.slug.like(f"{type_}-%"))
+            return query.order_by(Taxonomy.name.asc()).all()
 
     def get_taxonomy(self, slug: str) -> Optional[Taxonomy]:
         with get_session() as session:
@@ -988,9 +995,14 @@ class PortfolioMaterialService:
 class TaxonomyService:
     VALID_STATUSES = {"draft", "published", "archived"}
 
-    def list_taxonomies(self) -> List[Taxonomy]:
+    def list_taxonomies(self, *, active_only: bool = False, type_: str | None = None) -> List[Taxonomy]:
         with get_session() as session:
-            return session.query(Taxonomy).order_by(Taxonomy.name.asc()).all()
+            query = session.query(Taxonomy)
+            if active_only:
+                query = query.filter(Taxonomy.status == "published")
+            if type_:
+                query = query.filter(Taxonomy.slug.like(f"{type_}-%"))
+            return query.order_by(Taxonomy.name.asc()).all()
 
     def get_taxonomy(self, slug: str) -> Optional[Taxonomy]:
         with get_session() as session:

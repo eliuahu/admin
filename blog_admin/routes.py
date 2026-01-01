@@ -28,6 +28,7 @@ from .repository import (
     ensure_unique_material_slug,
     ensure_unique_taxonomy_slug,
     get_post_by_slug,
+    get_material,
     get_material_by_slug,
     get_taxonomy,
     list_materials,
@@ -1985,8 +1986,25 @@ def _material_filters_from_request(request: Request) -> Dict[str, Any]:
     filters: Dict[str, Any] = {}
     for key in ("type", "industry", "solution", "technology", "service"):
         val = request.query_params.getlist(key)
+        if not val:
+            raw = (request.query_params.get(key) or "").strip()
+            val = [part.strip() for part in raw.split(",") if part.strip()]
         if val:
             filters[key] = val if len(val) > 1 else val[0]
+
+    tags = [t.strip() for t in request.query_params.getlist("tags") if t.strip()]
+    if not tags:
+        tags_raw = (request.query_params.get("tags") or "").strip()
+        tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
+    if tags:
+        filters["taxonomy_slugs"] = tags
+
+    taxonomy_filter = request.query_params.getlist("taxonomy")
+    if not taxonomy_filter:
+        taxonomy_raw = (request.query_params.get("taxonomy") or "").strip()
+        taxonomy_filter = [t.strip() for t in taxonomy_raw.split(",") if t.strip()]
+    if taxonomy_filter:
+        filters["taxonomy_slugs"] = filters.get("taxonomy_slugs", []) + taxonomy_filter
     return filters
 
 
@@ -2022,8 +2040,8 @@ async def api_public_material_detail(request: Request) -> Response:
 async def api_public_taxonomy_detail(request: Request) -> Response:
     type_ = request.path_params["type"]
     slug = request.path_params["slug"]
-    item = get_taxonomy(type_, slug)
-    if not item or not item.is_active:
+    item = get_taxonomy(slug)
+    if not item or (type_ and not item.slug.startswith(f"{type_}-")) or not item.is_active:
         return JSONResponse({"error": "not_found"}, status_code=404)
     return JSONResponse(item.to_dict())
 

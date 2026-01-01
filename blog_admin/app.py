@@ -56,30 +56,7 @@ routes_list = [
     Route("/api/posts/{slug:str}", routes.api_get_post, methods=["GET"]),
     Route("/api/posts/{slug:str}", routes.api_update_post, methods=["PUT"]),
     Route("/api/posts/{slug:str}", routes.api_delete_post, methods=["DELETE"]),
-    # Public portfolio routes (new) and backwards-compatible aliases
-    Route("/api/portfolio/taxonomies", routes.api_public_taxonomies, methods=["GET"]),
-    Route(
-        "/api/portfolio/taxonomies/{type:str}/{slug:str}",
-        routes.api_public_taxonomy_detail,
-        methods=["GET"],
-    ),
-    Route("/api/portfolio/materials", routes.api_public_materials, methods=["GET"]),
-    Route(
-        "/api/portfolio/materials/{slug:str}",
-        routes.api_public_material_detail,
-        methods=["GET"],
-    ),
-    Route("/api/public/taxonomies", routes.api_public_taxonomies, methods=["GET"]),
-    Route("/api/public/taxonomies/{type:str}/{slug:str}", routes.api_public_taxonomy_detail, methods=["GET"]),
-    Route("/api/public/materials", routes.api_public_materials, methods=["GET"]),
-    Route("/api/public/materials/{slug:str}", routes.api_public_material_detail, methods=["GET"]),
-    Route("/api/admin/materials", routes.api_admin_list_materials, methods=["GET"]),
-    Route("/api/admin/materials", routes.api_admin_create_material, methods=["POST"]),
-    Route("/api/admin/materials/{slug:str}", routes.api_admin_update_material, methods=["PUT"]),
-    Route("/api/admin/materials/{slug:str}", routes.api_admin_delete_material, methods=["DELETE"]),
-    Route("/api/admin/taxonomies", routes.api_admin_create_taxonomy, methods=["POST"]),
-    Route("/api/admin/taxonomies/{taxonomy_id:int}", routes.api_admin_update_taxonomy, methods=["PUT"]),
-    Route("/api/admin/taxonomies/{taxonomy_id:int}", routes.api_admin_delete_taxonomy, methods=["DELETE"]),
+    Route("/media/{slug:str}", routes.api_get_material, methods=["GET"]),
 ]
 
 middleware = [

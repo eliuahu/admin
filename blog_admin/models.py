@@ -74,17 +74,6 @@ class PortfolioMaterial(Base):
             "updated_at": self.updated_at,
         }
 
-    def to_summary(self) -> Dict[str, Any]:
-        return {
-            "slug": self.slug,
-            "title": self.title,
-            "description": self.summary,
-            "tags": [],
-            "taxonomy_slugs": self.taxonomy_slugs or [],
-            "created_at": self.created_at,
-            "updated_at": self.updated_at,
-        }
-
 
 class Taxonomy(Base):
     __tablename__ = "taxonomies"
@@ -97,11 +86,6 @@ class Taxonomy(Base):
     status: Mapped[str] = mapped_column(String(40))
     created_at: Mapped[str] = mapped_column(String(40))
     updated_at: Mapped[str] = mapped_column(String(40))
-
-    @property
-    def is_active(self) -> bool:
-        """Convenience flag for published taxonomies."""
-        return (self.status or "").lower() == "published"
 
     def to_dict(self) -> Dict[str, Any]:
         return {

@@ -28,7 +28,6 @@ from .repository import (
     ensure_unique_material_slug,
     ensure_unique_taxonomy_slug,
     get_post_by_slug,
-    get_material,
     get_material_by_slug,
     get_taxonomy,
     list_materials,
@@ -61,6 +60,7 @@ from .utils import (
     slugify,
     strip_tags_keep_text,
     utc_now_iso,
+    is_basic_auth_valid,
 )
 from .telegram import TelegramError, send_telegram_document, send_telegram_message
 
@@ -343,7 +343,7 @@ async def admin_material_list(request: Request) -> Response:
     page_size = parse_int(
         request.query_params.get("page_size"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE
     )
-    page_items, total = list_materials(page=page, page_size=page_size)
+    page_items, total = list_materials(page, page_size)
     page_count = max(1, (total + page_size - 1) // page_size)
 
     rows = ""
@@ -831,6 +831,18 @@ async def view_post(request: Request) -> Response:
     return HTMLResponse(BASE_HTML.format(title=post.title, head_extra="", body=body))
 
 
+async def api_get_material(request: Request) -> Response:
+    slug = request.path_params["slug"]
+    material = get_material_by_slug(slug)
+    if not material:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+
+    if material.status != "published" and not is_basic_auth_valid(request):
+        return JSONResponse({"error": "not_found"}, status_code=404)
+
+    return JSONResponse(material.to_dict())
+
+
 def _ensure_text(value: Any) -> str:
     return str(value or "").strip()
 
@@ -987,7 +999,43 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                         },
                     ]
                 },
-                "Taxonomy": {
+                "PortfolioMaterial": {
+                    "type": "object",
+                    "required": [
+                        "slug",
+                        "title",
+                        "summary",
+                        "content_html",
+                        "taxonomy_slugs",
+                        "seo_title",
+                        "seo_description",
+                        "status",
+                        "published_at",
+                        "created_at",
+                        "updated_at",
+                    ],
+                    "properties": {
+                        "slug": {"type": "string"},
+                        "title": {"type": "string"},
+                        "summary": {"type": "string"},
+                        "content_html": {"type": "string"},
+                        "taxonomy_slugs": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Associated taxonomy slugs",
+                        },
+                        "seo_title": {"type": "string"},
+                        "seo_description": {"type": "string"},
+                        "status": {
+                            "type": "string",
+                            "enum": ["draft", "published", "archived"],
+                        },
+                        "published_at": {"type": "string"},
+                        "created_at": {"type": "string"},
+                        "updated_at": {"type": "string"},
+                    },
+                },
+                "PostListResponse": {
                     "type": "object",
                     "required": ["slug", "title"],
                     "properties": {
@@ -1835,7 +1883,29 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                     },
                 },
             },
-            "/api/admin/portfolio/media/{slug}": {
+            "/media/{slug}": {
+                "get": {
+                    "summary": "Get portfolio material by slug",
+                    "description": "Returns published portfolio material content. Draft and archived items are available with Basic Auth.",
+                    "parameters": [
+                        {
+                            "name": "slug",
+                            "in": "path",
+                            "required": True,
+                            "schema": {"type": "string"},
+                        }
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PortfolioMaterial"}}},
+                        },
+                        "404": {"description": "Not found"},
+                    },
+                    "security": [{"basicAuth": []}],
+                }
+            },
+            "/api/posts/{slug}": {
                 "get": {
                     "summary": "Get media asset (admin)",
                     "security": [{"basicAuth": []}],

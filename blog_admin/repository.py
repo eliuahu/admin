@@ -623,22 +623,53 @@ portfolio_service = PortfolioService()
 class PortfolioMaterialService:
     VALID_STATUSES = {"draft", "published", "archived"}
 
-    def list_materials(self, page: int, page_size: int) -> Tuple[List[PortfolioMaterial], int]:
+    def list_materials(
+        self,
+        *,
+        page: int,
+        page_size: int,
+        filters: Dict[str, str | list[str]] | None = None,
+        include_unpublished: bool = False,
+        q: str = "",
+    ) -> Tuple[List[PortfolioMaterial], int]:
+        filters = filters or {}
         offset = (page - 1) * page_size
         with get_session() as session:
-            total = session.scalar(select(func.count()).select_from(PortfolioMaterial)) or 0
+            query = session.query(PortfolioMaterial)
+            if not include_unpublished:
+                query = query.filter(PortfolioMaterial.status == "published")
+
+            taxonomy_filters: List[str] = []
+            for key in ("taxonomy_slugs", "industry", "solution", "technology", "service"):
+                val = filters.get(key)
+                if isinstance(val, list):
+                    taxonomy_filters.extend(val)
+                elif val:
+                    taxonomy_filters.append(val)
+            for slug in taxonomy_filters:
+                query = query.filter(PortfolioMaterial.taxonomy_slugs.contains([slug]))
+
+            if q:
+                pattern = f"%{q}%"
+                query = query.filter(
+                    PortfolioMaterial.title.ilike(pattern) | PortfolioMaterial.summary.ilike(pattern)
+                )
+
+            total = query.count() or 0
             materials = (
-                session.query(PortfolioMaterial)
-                .order_by(PortfolioMaterial.updated_at.desc())
+                query.order_by(PortfolioMaterial.updated_at.desc())
                 .offset(offset)
                 .limit(page_size)
                 .all()
             )
         return materials, int(total)
 
-    def get_material_by_slug(self, slug: str) -> Optional[PortfolioMaterial]:
+    def get_material_by_slug(self, slug: str, *, published_only: bool = False) -> Optional[PortfolioMaterial]:
         with get_session() as session:
-            return session.get(PortfolioMaterial, slug)
+            query = session.query(PortfolioMaterial).filter(PortfolioMaterial.slug == slug)
+            if published_only:
+                query = query.filter(PortfolioMaterial.status == "published")
+            return query.first()
 
     def create_material(
         self,
@@ -1048,10 +1079,6 @@ class TaxonomyService:
                 i += 1
 
 
-portfolio_material_service = PortfolioMaterialService()
-taxonomy_service = TaxonomyService()
-
-
 list_posts = post_service.list_posts
 get_post_by_slug = post_service.get_post_by_slug
 create_post = post_service.create_post
@@ -1059,19 +1086,8 @@ update_post = post_service.update_post
 delete_post = post_service.delete_post
 ensure_unique_slug = post_service.ensure_unique_slug
 rebuild_search_index = post_service.rebuild_search_index
-list_materials = portfolio_service.list_materials
-get_material = portfolio_service.get_material
-create_material = portfolio_service.create_material
-update_material = portfolio_service.update_material
-delete_material = portfolio_service.delete_material
-ensure_unique_material_slug = portfolio_service.ensure_unique_material_slug
-list_taxonomies = portfolio_service.list_taxonomies
-get_taxonomy = portfolio_service.get_taxonomy
-create_taxonomy = portfolio_service.create_taxonomy
-update_taxonomy = portfolio_service.update_taxonomy
-delete_taxonomy = portfolio_service.delete_taxonomy
-
 list_materials = portfolio_material_service.list_materials
+get_material = portfolio_material_service.get_material_by_slug
 get_material_by_slug = portfolio_material_service.get_material_by_slug
 create_material = portfolio_material_service.create_material
 update_material = portfolio_material_service.update_material
@@ -1137,13 +1153,17 @@ def list_materials(
     include_unpublished: bool = False,
     q: str = "",
 ) -> Tuple[List[PortfolioMaterial], int]:
-    _ = filters, include_unpublished, q
-    return portfolio_material_service.list_materials(page=page, page_size=page_size)
+    return portfolio_material_service.list_materials(
+        page=page,
+        page_size=page_size,
+        filters=filters,
+        include_unpublished=include_unpublished,
+        q=q,
+    )
 
 
 def get_material(slug: str, *, published_only: bool = False) -> Optional[PortfolioMaterial]:
-    _ = published_only
-    return portfolio_material_service.get_material_by_slug(slug)
+    return portfolio_material_service.get_material_by_slug(slug, published_only=published_only)
 
 
 def delete_material(slug: str) -> bool:
@@ -1163,19 +1183,6 @@ __all__ = [
     "rebuild_search_index",
     "list_materials",
     "get_material",
-    "create_material",
-    "update_material",
-    "delete_material",
-    "ensure_unique_material_slug",
-    "list_taxonomies",
-    "get_taxonomy",
-    "create_taxonomy",
-    "update_taxonomy",
-    "delete_taxonomy",
-    "post_service",
-    "portfolio_material_service",
-    "taxonomy_service",
-    "list_materials",
     "get_material_by_slug",
     "create_material",
     "update_material",
@@ -1187,4 +1194,8 @@ __all__ = [
     "update_taxonomy",
     "delete_taxonomy",
     "ensure_unique_taxonomy_slug",
+    "post_service",
+    "portfolio_service",
+    "portfolio_material_service",
+    "taxonomy_service",
 ]

@@ -342,7 +342,7 @@ async def admin_material_list(request: Request) -> Response:
     page_size = parse_int(
         request.query_params.get("page_size"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE
     )
-    page_items, total = list_materials(page, page_size)
+    page_items, total = list_materials(page=page, page_size=page_size)
     page_count = max(1, (total + page_size - 1) // page_size)
 
     rows = ""

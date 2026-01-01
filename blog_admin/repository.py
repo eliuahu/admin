@@ -1085,19 +1085,69 @@ update_taxonomy = taxonomy_service.update_taxonomy
 delete_taxonomy = taxonomy_service.delete_taxonomy
 ensure_unique_taxonomy_slug = taxonomy_service.ensure_unique_slug
 
-list_materials = portfolio_material_service.list_materials
-get_material_by_slug = portfolio_material_service.get_material_by_slug
-create_material = portfolio_material_service.create_material
-update_material = portfolio_material_service.update_material
-delete_material = portfolio_material_service.delete_material
-ensure_unique_material_slug = portfolio_material_service.ensure_unique_slug
 
-list_taxonomies = taxonomy_service.list_taxonomies
-get_taxonomy = taxonomy_service.get_taxonomy
-create_taxonomy = taxonomy_service.create_taxonomy
-update_taxonomy = taxonomy_service.update_taxonomy
-delete_taxonomy = taxonomy_service.delete_taxonomy
-ensure_unique_taxonomy_slug = taxonomy_service.ensure_unique_slug
+# Admin-facing helpers that accept request dictionaries
+def _material_payload_defaults(data: Dict[str, object]) -> Dict[str, object]:
+    slug = str(data.get("slug") or data.get("title") or "").strip()
+    title = str(data.get("title") or "").strip()
+    summary = str(data.get("summary") or "").strip()
+    if not slug or not title or not summary:
+        raise ValueError("slug_title_summary_required")
+
+    return {
+        "slug": slug,
+        "title": title,
+        "summary": summary,
+        "content_html": str(data.get("content_html") or ""),
+        "taxonomy_slugs": list(data.get("taxonomy_slugs") or []),
+        "seo_title": str(data.get("seo_title") or title),
+        "seo_description": str(data.get("seo_description") or summary),
+        "status": str(data.get("status") or "draft"),
+        "published_at": str(data.get("published_at") or ""),
+    }
+
+
+def create_material(data: Dict[str, object]) -> PortfolioMaterial:
+    payload = _material_payload_defaults(data)
+    payload["slug"] = ensure_unique_material_slug(payload["slug"])
+    return portfolio_material_service.create_material(**payload)
+
+
+def update_material(slug: str, data: Dict[str, object]) -> Optional[PortfolioMaterial]:
+    payload = _material_payload_defaults({**data, "slug": data.get("slug", slug)})
+    return portfolio_material_service.update_material(
+        slug,
+        new_slug=ensure_unique_material_slug(payload["slug"], exclude_slug=slug),
+        title=payload["title"],
+        summary=payload["summary"],
+        content_html=payload["content_html"],
+        taxonomy_slugs=payload["taxonomy_slugs"],
+        seo_title=payload["seo_title"],
+        seo_description=payload["seo_description"],
+        status=payload["status"],
+        published_at=payload["published_at"],
+    )
+
+
+def list_materials(
+    *,
+    page: int,
+    page_size: int,
+    filters: Dict[str, str | list[str]] | None = None,
+    include_unpublished: bool = False,
+    q: str = "",
+) -> Tuple[List[PortfolioMaterial], int]:
+    _ = filters, include_unpublished, q
+    return portfolio_material_service.list_materials(page=page, page_size=page_size)
+
+
+def get_material(slug: str, *, published_only: bool = False) -> Optional[PortfolioMaterial]:
+    _ = published_only
+    return portfolio_material_service.get_material_by_slug(slug)
+
+
+def delete_material(slug: str) -> bool:
+    return portfolio_material_service.delete_material(slug)
 
 
 __all__ = [

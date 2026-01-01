@@ -114,15 +114,17 @@ class SearchEngine:
         return hits
 
     def _build_document(self, post: object) -> SearchDocument:
+        tags = list(getattr(post, "tags", None) or getattr(post, "taxonomy_slugs", []) or [])
         title_tokens = set(self.normalizer.tokenize(post.title))
         tag_tokens: Set[str] = set()
-        for tag in post.tags or []:
+        for tag in tags:
             tag_tokens.update(self.normalizer.tokenize(str(tag)))
+        description = getattr(post, "description", "") or getattr(post, "excerpt", "")
         content_text = strip_tags_keep_text(post.content_html)
-        content_tokens = set(self.normalizer.tokenize(" ".join([post.description, content_text])))
+        content_tokens = set(self.normalizer.tokenize(" ".join([description, content_text])))
         slug_tokens = set(self.normalizer.tokenize(post.slug))
 
-        combined_text = " ".join([post.title, post.slug, post.description, content_text, " ".join(post.tags or [])]).lower()
+        combined_text = " ".join([post.title, post.slug, description, content_text, " ".join(tags)]).lower()
 
         return SearchDocument(
             slug=post.slug,
@@ -131,7 +133,7 @@ class SearchEngine:
             content_tokens=set(self.normalizer.expand_tokens(content_tokens)),
             slug_tokens=set(self.normalizer.expand_tokens(slug_tokens)),
             combined_text=combined_text,
-            tags={str(t).lower() for t in post.tags or []},
+            tags={str(t).lower() for t in tags},
             updated_at=post.updated_at,
             created_at=post.created_at,
         )

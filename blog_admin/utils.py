@@ -48,6 +48,34 @@ ALLOWED_HTML_ATTRS = {
 
 _slug_re = re.compile(r"[^a-z0-9]+")
 
+ALLOWED_TAGS = {
+    "h2",
+    "h3",
+    "p",
+    "ul",
+    "ol",
+    "li",
+    "strong",
+    "em",
+    "blockquote",
+    "code",
+    "pre",
+    "a",
+    "img",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "th",
+    "td",
+    "br",
+}
+ALLOWED_ATTRS = {
+    "a": {"href", "title", "rel"},
+    "img": {"src", "alt", "title"},
+}
+SAFE_PROTOCOLS = {"http", "https", "mailto"}
+
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()

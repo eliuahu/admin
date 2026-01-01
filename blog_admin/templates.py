@@ -31,6 +31,7 @@ BASE_HTML = """<!doctype html>
     .auth-card {{ max-width: 420px; margin: 40px auto; padding: 24px; }}
     .auth-card h1 {{ margin: 0 0 10px; }}
     .auth-muted {{ color:#666; font-size: 13px; margin-bottom: 16px; }}
+    .error {{ color:#b00020; font-size: 13px; }}
   </style>
   {head_extra}
 </head>
@@ -41,7 +42,10 @@ BASE_HTML = """<!doctype html>
     <span class="muted" style="margin-left:10px;">Disk-backed • Starlette • Single file</span>
   </div>
   <div class="links">
-    <a href="/docs">API Docs</a>
+    <a href="/admin">Posts</a>
+    <a href="/admin/materials" style="margin-left:12px;">Portfolio</a>
+    <a href="/admin/taxonomies" style="margin-left:12px;">Taxonomies</a>
+    <a href="/docs" style="margin-left:12px;">API Docs</a>
     <a href="/admin/logout" style="margin-left:12px;">Logout</a>
   </div>
 </header>
@@ -189,6 +193,219 @@ ADMIN_EDIT_BODY = """
   }}
   setInterval(updatePreview, 700);
 </script>
+"""
+
+ADMIN_MATERIAL_LIST_BODY = """
+<div class="topbar">
+  <div>
+    <h2 style="margin:0;">Portfolio materials</h2>
+    <div class="muted">Manage case studies, whitepapers, and other showcase items.</div>
+  </div>
+  <div>
+    <a href="/admin/materials/new"><button>+ New material</button></a>
+  </div>
+</div>
+
+<div class="card">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:40%">Title</th>
+        <th>Status</th>
+        <th>Published</th>
+        <th>Updated</th>
+        <th style="width:18%">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {rows}
+    </tbody>
+  </table>
+
+  <div class="muted" style="margin-top:10px;">
+    Page {page} of {page_count} • Total {total} •
+    <a href="/admin/materials?{prev_qs}">Prev</a> |
+    <a href="/admin/materials?{next_qs}">Next</a>
+  </div>
+</div>
+"""
+
+ADMIN_MATERIAL_LIST_ROW = """
+<tr>
+  <td>
+    <div><strong>{title}</strong></div>
+    <div class="muted">SEO: {seo_title}</div>
+    <div>{taxonomies}</div>
+  </td>
+  <td class="muted">{status}</td>
+  <td class="muted">{published_at}</td>
+  <td class="muted">{updated_at}</td>
+  <td class="actions">
+    <a href="/admin/materials/edit/{slug}">Edit</a>
+    <a class="danger" href="/admin/materials/delete/{slug}" onclick="return confirm('Delete this material?')">Delete</a>
+  </td>
+</tr>
+"""
+
+ADMIN_MATERIAL_EDIT_BODY = """
+{flash}
+<div class="card">
+  <form method="post" action="{action}">
+    <div class="row">
+      <div>
+        <label>Title *</label>
+        <input type="text" name="title" value="{title}" required />
+      </div>
+      <div>
+        <label>Slug *</label>
+        <input type="text" name="slug" value="{slug}" placeholder="auto-from-title" required />
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <label>Summary *</label>
+        <textarea name="summary" rows="3" required>{summary}</textarea>
+      </div>
+      <div>
+        <label>Taxonomy slugs</label>
+        <input type="text" name="taxonomy_slugs" value="{taxonomy_slugs}" placeholder="design, analytics" />
+        <div class="muted">Comma separated slugs linked to this material.</div>
+      </div>
+    </div>
+
+    <label style="margin-top:10px;">Content (HTML)</label>
+    <textarea id="material_content_html" name="content_html" rows="14">{content_html}</textarea>
+
+    <div class="row" style="margin-top:10px;">
+      <div>
+        <label>SEO title *</label>
+        <input type="text" name="seo_title" value="{seo_title}" required />
+      </div>
+      <div>
+        <label>SEO description *</label>
+        <input type="text" name="seo_description" value="{seo_description}" required />
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:10px;">
+      <div>
+        <label>Status *</label>
+        <select name="status" required>
+          {status_options}
+        </select>
+      </div>
+      <div>
+        <label>Published at (ISO 8601)</label>
+        <input type="text" name="published_at" value="{published_at}" placeholder="YYYY-MM-DDTHH:MM:SS+00:00" />
+        <div class="muted">Controls when the material is visible.</div>
+      </div>
+    </div>
+
+    <div style="display:flex; gap:10px; margin-top: 12px; flex-wrap:wrap;">
+      <button type="submit">Save</button>
+      <a href="/admin/materials"><button type="button" class="secondary">Back</button></a>
+    </div>
+
+    <div class="muted" style="margin-top:10px;">
+      Created: {created_at_display} • Updated: {updated_at}
+    </div>
+  </form>
+</div>
+"""
+
+ADMIN_TAXONOMY_LIST_BODY = """
+<div class="topbar">
+  <div>
+    <h2 style="margin:0;">Taxonomies</h2>
+    <div class="muted">Organize materials with reusable categories.</div>
+  </div>
+  <div>
+    <a href="/admin/taxonomies/new"><button>+ New taxonomy</button></a>
+  </div>
+</div>
+
+<div class="card">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:40%">Name</th>
+        <th>Status</th>
+        <th>Updated</th>
+        <th style="width:18%">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {rows}
+    </tbody>
+  </table>
+</div>
+"""
+
+ADMIN_TAXONOMY_LIST_ROW = """
+<tr>
+  <td>
+    <div><strong>{name}</strong></div>
+    <div class="muted">{slug}</div>
+    <div class="muted">SEO: {seo_title}</div>
+  </td>
+  <td class="muted">{status}</td>
+  <td class="muted">{updated_at}</td>
+  <td class="actions">
+    <a href="/admin/taxonomies/edit/{slug}">Edit</a>
+    <a class="danger" href="/admin/taxonomies/delete/{slug}" onclick="return confirm('Delete this taxonomy?')">Delete</a>
+  </td>
+</tr>
+"""
+
+ADMIN_TAXONOMY_EDIT_BODY = """
+{flash}
+<div class="card">
+  <form method="post" action="{action}">
+    <div class="row">
+      <div>
+        <label>Name *</label>
+        <input type="text" name="name" value="{name}" required />
+      </div>
+      <div>
+        <label>Slug *</label>
+        <input type="text" name="slug" value="{slug}" required />
+      </div>
+    </div>
+
+    <label style="margin-top:10px;">Description *</label>
+    <textarea name="description" rows="4" required>{description}</textarea>
+
+    <div class="row" style="margin-top:10px;">
+      <div>
+        <label>SEO title *</label>
+        <input type="text" name="seo_title" value="{seo_title}" required />
+      </div>
+      <div>
+        <label>SEO description *</label>
+        <input type="text" name="seo_description" value="{seo_description}" required />
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:10px;">
+      <div>
+        <label>Status *</label>
+        <select name="status" required>
+          {status_options}
+        </select>
+      </div>
+    </div>
+
+    <div style="display:flex; gap:10px; margin-top: 12px; flex-wrap:wrap;">
+      <button type="submit">Save</button>
+      <a href="/admin/taxonomies"><button type="button" class="secondary">Back</button></a>
+    </div>
+
+    <div class="muted" style="margin-top:10px;">
+      Updated: {updated_at}
+    </div>
+  </form>
+</div>
 """
 
 POST_VIEW_BODY = """

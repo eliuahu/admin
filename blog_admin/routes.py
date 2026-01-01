@@ -20,26 +20,34 @@ from .models import Post
 from .repository import (
     create_post,
     delete_post,
-    ensure_unique_slug,
     create_material,
-    update_material,
-    delete_material,
-    list_materials,
-    get_material,
     create_taxonomy,
-    update_taxonomy,
+    delete_material,
     delete_taxonomy,
-    list_taxonomies,
-    get_taxonomy,
+    ensure_unique_slug,
+    ensure_unique_material_slug,
+    ensure_unique_taxonomy_slug,
     get_post_by_slug,
+    get_material_by_slug,
+    get_taxonomy,
+    list_materials,
     list_posts,
+    list_taxonomies,
     update_post,
+    update_material,
+    update_taxonomy,
 )
 from .templates import (
     ADMIN_EDIT_BODY,
+    ADMIN_MATERIAL_EDIT_BODY,
+    ADMIN_MATERIAL_LIST_BODY,
+    ADMIN_MATERIAL_LIST_ROW,
     ADMIN_LIST_BODY,
     ADMIN_LIST_ROW,
     ADMIN_LOGIN_BODY,
+    ADMIN_TAXONOMY_EDIT_BODY,
+    ADMIN_TAXONOMY_LIST_BODY,
+    ADMIN_TAXONOMY_LIST_ROW,
     BASE_HTML,
     POST_VIEW_BODY,
     TINYMCE_HEAD,
@@ -55,11 +63,23 @@ from .utils import (
 )
 from .telegram import TelegramError, send_telegram_document, send_telegram_message
 
+MATERIAL_STATUSES = ["draft", "published", "archived"]
+TAXONOMY_STATUSES = ["draft", "published", "archived"]
+
 
 def _safe_next(next_path: str) -> str:
     if next_path.startswith("/") and not next_path.startswith("//"):
         return next_path
     return "/admin"
+
+
+def _status_options(current: str, statuses: List[str]) -> str:
+    opts = []
+    for status in statuses:
+        selected = " selected" if status == current else ""
+        label = status.capitalize()
+        opts.append(f"<option value=\"{html.escape(status)}\"{selected}>{label}</option>")
+    return "".join(opts)
 
 
 async def admin_login(request: Request) -> Response:
@@ -311,6 +331,486 @@ async def admin_delete(request: Request) -> Response:
     slug = request.path_params["slug"]
     delete_post(slug)
     return RedirectResponse(url="/admin", status_code=303)
+
+
+async def admin_material_list(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    page = parse_int(request.query_params.get("page"), 1, 1, 10_000)
+    page_size = parse_int(
+        request.query_params.get("page_size"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE
+    )
+    page_items, total = list_materials(page, page_size)
+    page_count = max(1, (total + page_size - 1) // page_size)
+
+    rows = ""
+    for material in page_items:
+        taxonomies = "".join(
+            f'<span class="pill">{html.escape(slug)}</span>' for slug in (material.taxonomy_slugs or [])[:8]
+        )
+        rows += ADMIN_MATERIAL_LIST_ROW.format(
+            title=html.escape(material.title),
+            seo_title=html.escape(material.seo_title),
+            taxonomies=taxonomies or "<span class=\"muted\">No taxonomies</span>",
+            status=html.escape(material.status),
+            published_at=html.escape(material.published_at),
+            updated_at=html.escape(material.updated_at),
+            slug=html.escape(material.slug),
+        )
+
+    def qs(new_page: int) -> str:
+        qp: List[str] = []
+        qp.append(f"page={new_page}")
+        qp.append(f"page_size={page_size}")
+        return "&".join(qp)
+
+    body = ADMIN_MATERIAL_LIST_BODY.format(
+        rows=rows,
+        page=page,
+        page_count=page_count,
+        total=total,
+        prev_qs=qs(max(1, page - 1)),
+        next_qs=qs(min(page_count, page + 1)),
+    )
+    return HTMLResponse(BASE_HTML.format(title="Portfolio materials", head_extra="", body=body))
+
+
+async def admin_material_new(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    body = ADMIN_MATERIAL_EDIT_BODY.format(
+        flash="",
+        action="/admin/materials/new",
+        title="",
+        slug="",
+        summary="",
+        taxonomy_slugs="",
+        content_html="",
+        seo_title="",
+        seo_description="",
+        status_options=_status_options("draft", MATERIAL_STATUSES),
+        published_at=html.escape(utc_now_iso()),
+        created_at_display="(not saved yet)",
+        updated_at="(not saved yet)",
+    )
+    return HTMLResponse(
+        BASE_HTML.format(title="New material", head_extra=TINYMCE_HEAD, body=body)
+    )
+
+
+async def admin_material_new_post(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    form: FormData = await request.form()
+    title = (form.get("title") or "").strip()
+    slug_raw = (form.get("slug") or "").strip()
+    summary = (form.get("summary") or "").strip()
+    taxonomy_slugs_raw = (form.get("taxonomy_slugs") or "").strip()
+    taxonomy_slugs = [s.strip() for s in taxonomy_slugs_raw.split(",") if s.strip()]
+    content_html = str(form.get("content_html") or "")
+    seo_title = (form.get("seo_title") or "").strip()
+    seo_description = (form.get("seo_description") or "").strip()
+    status = (form.get("status") or "").strip()
+    published_at_raw = (form.get("published_at") or "").strip()
+
+    errors: List[str] = []
+    if not title:
+        errors.append("Title is required")
+    if not slug_raw:
+        errors.append("Slug is required")
+    if not summary:
+        errors.append("Summary is required")
+    if not seo_title:
+        errors.append("SEO title is required")
+    if not seo_description:
+        errors.append("SEO description is required")
+    if status not in MATERIAL_STATUSES:
+        errors.append("Status must be draft, published, or archived")
+
+    if published_at_raw:
+        try:
+            datetime.fromisoformat(published_at_raw)
+        except ValueError:
+            errors.append("Published at must be in ISO 8601 format")
+
+    if errors:
+        flash = '<div class="flash"><div class="error">' + ". ".join(errors) + "</div></div>"
+        body = ADMIN_MATERIAL_EDIT_BODY.format(
+            flash=flash,
+            action="/admin/materials/new",
+            title=html.escape(title),
+            slug=html.escape(slug_raw),
+            summary=html.escape(summary),
+            taxonomy_slugs=html.escape(", ".join(taxonomy_slugs)),
+            content_html=html.escape(content_html),
+            seo_title=html.escape(seo_title),
+            seo_description=html.escape(seo_description),
+            status_options=_status_options(status, MATERIAL_STATUSES),
+            published_at=html.escape(published_at_raw or utc_now_iso()),
+            created_at_display="(not saved yet)",
+            updated_at="(not saved yet)",
+        )
+        return HTMLResponse(
+            BASE_HTML.format(title="New material", head_extra=TINYMCE_HEAD, body=body),
+            status_code=400,
+        )
+
+    slug = ensure_unique_material_slug(slug_raw or title)
+    published_at = published_at_raw or utc_now_iso()
+
+    create_material(
+        slug=slug,
+        title=title,
+        summary=summary,
+        content_html=content_html,
+        taxonomy_slugs=taxonomy_slugs,
+        seo_title=seo_title,
+        seo_description=seo_description,
+        status=status,
+        published_at=published_at,
+    )
+    return RedirectResponse(url=f"/admin/materials/edit/{quote(slug)}?saved=1", status_code=303)
+
+
+async def admin_material_edit(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    slug = request.path_params["slug"]
+    material = get_material_by_slug(slug)
+    if not material:
+        return PlainTextResponse("Not found", status_code=404)
+
+    flash = ""
+    if request.query_params.get("saved") == "1":
+        flash = '<div class="flash">Saved.</div>'
+
+    body = ADMIN_MATERIAL_EDIT_BODY.format(
+        flash=flash,
+        action=f"/admin/materials/edit/{html.escape(slug)}",
+        title=html.escape(material.title),
+        slug=html.escape(material.slug),
+        summary=html.escape(material.summary),
+        taxonomy_slugs=html.escape(", ".join(material.taxonomy_slugs or [])),
+        content_html=html.escape(material.content_html),
+        seo_title=html.escape(material.seo_title),
+        seo_description=html.escape(material.seo_description),
+        status_options=_status_options(material.status, MATERIAL_STATUSES),
+        published_at=html.escape(material.published_at),
+        created_at_display=html.escape(material.created_at),
+        updated_at=html.escape(material.updated_at),
+    )
+    return HTMLResponse(
+        BASE_HTML.format(title=f"Edit material {slug}", head_extra=TINYMCE_HEAD, body=body)
+    )
+
+
+async def admin_material_edit_post(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    old_slug = request.path_params["slug"]
+    material = get_material_by_slug(old_slug)
+    if not material:
+        return PlainTextResponse("Not found", status_code=404)
+
+    form: FormData = await request.form()
+    title = (form.get("title") or "").strip()
+    slug_raw = (form.get("slug") or "").strip()
+    summary = (form.get("summary") or "").strip()
+    taxonomy_slugs_raw = (form.get("taxonomy_slugs") or "").strip()
+    taxonomy_slugs = [s.strip() for s in taxonomy_slugs_raw.split(",") if s.strip()]
+    content_html = str(form.get("content_html") or "")
+    seo_title = (form.get("seo_title") or "").strip()
+    seo_description = (form.get("seo_description") or "").strip()
+    status = (form.get("status") or "").strip()
+    published_at_raw = (form.get("published_at") or "").strip()
+
+    errors: List[str] = []
+    if not title:
+        errors.append("Title is required")
+    if not slug_raw:
+        errors.append("Slug is required")
+    if not summary:
+        errors.append("Summary is required")
+    if not seo_title:
+        errors.append("SEO title is required")
+    if not seo_description:
+        errors.append("SEO description is required")
+    if status not in MATERIAL_STATUSES:
+        errors.append("Status must be draft, published, or archived")
+
+    if published_at_raw:
+        try:
+            datetime.fromisoformat(published_at_raw)
+        except ValueError:
+            errors.append("Published at must be in ISO 8601 format")
+
+    if errors:
+        flash = '<div class="flash"><div class="error">' + ". ".join(errors) + "</div></div>"
+        body = ADMIN_MATERIAL_EDIT_BODY.format(
+            flash=flash,
+            action=f"/admin/materials/edit/{html.escape(old_slug)}",
+            title=html.escape(title),
+            slug=html.escape(slug_raw),
+            summary=html.escape(summary),
+            taxonomy_slugs=html.escape(", ".join(taxonomy_slugs)),
+            content_html=html.escape(content_html),
+            seo_title=html.escape(seo_title),
+            seo_description=html.escape(seo_description),
+            status_options=_status_options(status, MATERIAL_STATUSES),
+            published_at=html.escape(published_at_raw or material.published_at),
+            created_at_display=html.escape(material.created_at),
+            updated_at=html.escape(material.updated_at),
+        )
+        return HTMLResponse(
+            BASE_HTML.format(title=f"Edit material {old_slug}", head_extra=TINYMCE_HEAD, body=body),
+            status_code=400,
+        )
+
+    new_slug = slugify(slug_raw) if slug_raw else slugify(title)
+    if new_slug != old_slug:
+        new_slug = ensure_unique_material_slug(new_slug, exclude_slug=old_slug)
+
+    updated = update_material(
+        old_slug,
+        new_slug=new_slug,
+        title=title,
+        summary=summary,
+        content_html=content_html,
+        taxonomy_slugs=taxonomy_slugs,
+        seo_title=seo_title,
+        seo_description=seo_description,
+        status=status,
+        published_at=published_at_raw or material.published_at,
+    )
+    if not updated:
+        return PlainTextResponse("Not found", status_code=404)
+
+    return RedirectResponse(
+        url=f"/admin/materials/edit/{quote(new_slug)}?saved=1", status_code=303
+    )
+
+
+async def admin_material_delete(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    slug = request.path_params["slug"]
+    delete_material(slug)
+    return RedirectResponse(url="/admin/materials", status_code=303)
+
+
+async def admin_taxonomy_list(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    taxonomies = list_taxonomies()
+    rows = ""
+    for tax in taxonomies:
+        rows += ADMIN_TAXONOMY_LIST_ROW.format(
+            name=html.escape(tax.name),
+            slug=html.escape(tax.slug),
+            seo_title=html.escape(tax.seo_title),
+            status=html.escape(tax.status),
+            updated_at=html.escape(tax.updated_at),
+        )
+
+    body = ADMIN_TAXONOMY_LIST_BODY.format(rows=rows)
+    return HTMLResponse(BASE_HTML.format(title="Taxonomies", head_extra="", body=body))
+
+
+async def admin_taxonomy_new(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    body = ADMIN_TAXONOMY_EDIT_BODY.format(
+        flash="",
+        action="/admin/taxonomies/new",
+        name="",
+        slug="",
+        description="",
+        seo_title="",
+        seo_description="",
+        status_options=_status_options("draft", TAXONOMY_STATUSES),
+        updated_at="(not saved yet)",
+    )
+    return HTMLResponse(BASE_HTML.format(title="New taxonomy", head_extra="", body=body))
+
+
+async def admin_taxonomy_new_post(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    form: FormData = await request.form()
+    name = (form.get("name") or "").strip()
+    slug_raw = (form.get("slug") or "").strip()
+    description = (form.get("description") or "").strip()
+    seo_title = (form.get("seo_title") or "").strip()
+    seo_description = (form.get("seo_description") or "").strip()
+    status = (form.get("status") or "").strip()
+
+    errors: List[str] = []
+    if not name:
+        errors.append("Name is required")
+    if not slug_raw:
+        errors.append("Slug is required")
+    if not description:
+        errors.append("Description is required")
+    if not seo_title:
+        errors.append("SEO title is required")
+    if not seo_description:
+        errors.append("SEO description is required")
+    if status not in TAXONOMY_STATUSES:
+        errors.append("Status must be draft, published, or archived")
+
+    if errors:
+        flash = '<div class="flash"><div class="error">' + ". ".join(errors) + "</div></div>"
+        body = ADMIN_TAXONOMY_EDIT_BODY.format(
+            flash=flash,
+            action="/admin/taxonomies/new",
+            name=html.escape(name),
+            slug=html.escape(slug_raw),
+            description=html.escape(description),
+            seo_title=html.escape(seo_title),
+            seo_description=html.escape(seo_description),
+            status_options=_status_options(status, TAXONOMY_STATUSES),
+            updated_at="(not saved yet)",
+        )
+        return HTMLResponse(
+            BASE_HTML.format(title="New taxonomy", head_extra="", body=body),
+            status_code=400,
+        )
+
+    slug = ensure_unique_taxonomy_slug(slug_raw or name)
+    create_taxonomy(
+        slug=slug,
+        name=name,
+        description=description,
+        seo_title=seo_title,
+        seo_description=seo_description,
+        status=status,
+    )
+    return RedirectResponse(url=f"/admin/taxonomies/edit/{quote(slug)}?saved=1", status_code=303)
+
+
+async def admin_taxonomy_edit(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    slug = request.path_params["slug"]
+    taxonomy = get_taxonomy(slug)
+    if not taxonomy:
+        return PlainTextResponse("Not found", status_code=404)
+
+    flash = ""
+    if request.query_params.get("saved") == "1":
+        flash = '<div class="flash">Saved.</div>'
+
+    body = ADMIN_TAXONOMY_EDIT_BODY.format(
+        flash=flash,
+        action=f"/admin/taxonomies/edit/{html.escape(slug)}",
+        name=html.escape(taxonomy.name),
+        slug=html.escape(taxonomy.slug),
+        description=html.escape(taxonomy.description),
+        seo_title=html.escape(taxonomy.seo_title),
+        seo_description=html.escape(taxonomy.seo_description),
+        status_options=_status_options(taxonomy.status, TAXONOMY_STATUSES),
+        updated_at=html.escape(taxonomy.updated_at),
+    )
+    return HTMLResponse(BASE_HTML.format(title=f"Edit taxonomy {slug}", head_extra="", body=body))
+
+
+async def admin_taxonomy_edit_post(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    old_slug = request.path_params["slug"]
+    taxonomy = get_taxonomy(old_slug)
+    if not taxonomy:
+        return PlainTextResponse("Not found", status_code=404)
+
+    form: FormData = await request.form()
+    name = (form.get("name") or "").strip()
+    slug_raw = (form.get("slug") or "").strip()
+    description = (form.get("description") or "").strip()
+    seo_title = (form.get("seo_title") or "").strip()
+    seo_description = (form.get("seo_description") or "").strip()
+    status = (form.get("status") or "").strip()
+
+    errors: List[str] = []
+    if not name:
+        errors.append("Name is required")
+    if not slug_raw:
+        errors.append("Slug is required")
+    if not description:
+        errors.append("Description is required")
+    if not seo_title:
+        errors.append("SEO title is required")
+    if not seo_description:
+        errors.append("SEO description is required")
+    if status not in TAXONOMY_STATUSES:
+        errors.append("Status must be draft, published, or archived")
+
+    if errors:
+        flash = '<div class="flash"><div class="error">' + ". ".join(errors) + "</div></div>"
+        body = ADMIN_TAXONOMY_EDIT_BODY.format(
+            flash=flash,
+            action=f"/admin/taxonomies/edit/{html.escape(old_slug)}",
+            name=html.escape(name),
+            slug=html.escape(slug_raw),
+            description=html.escape(description),
+            seo_title=html.escape(seo_title),
+            seo_description=html.escape(seo_description),
+            status_options=_status_options(status, TAXONOMY_STATUSES),
+            updated_at=html.escape(taxonomy.updated_at),
+        )
+        return HTMLResponse(
+            BASE_HTML.format(title=f"Edit taxonomy {old_slug}", head_extra="", body=body),
+            status_code=400,
+        )
+
+    new_slug = slugify(slug_raw) if slug_raw else slugify(name)
+    if new_slug != old_slug:
+        new_slug = ensure_unique_taxonomy_slug(new_slug, exclude_slug=old_slug)
+
+    updated = update_taxonomy(
+        old_slug,
+        new_slug=new_slug,
+        name=name,
+        description=description,
+        seo_title=seo_title,
+        seo_description=seo_description,
+        status=status,
+    )
+    if not updated:
+        return PlainTextResponse("Not found", status_code=404)
+
+    return RedirectResponse(url=f"/admin/taxonomies/edit/{quote(new_slug)}?saved=1", status_code=303)
+
+
+async def admin_taxonomy_delete(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    slug = request.path_params["slug"]
+    delete_taxonomy(slug)
+    return RedirectResponse(url="/admin/taxonomies", status_code=303)
 
 
 async def view_post(request: Request) -> Response:

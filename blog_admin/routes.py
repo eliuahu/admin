@@ -28,6 +28,7 @@ from .repository import (
     ensure_unique_material_slug,
     ensure_unique_taxonomy_slug,
     get_post_by_slug,
+    get_material,
     get_material_by_slug,
     get_taxonomy,
     list_materials,
@@ -2022,8 +2023,8 @@ async def api_public_material_detail(request: Request) -> Response:
 async def api_public_taxonomy_detail(request: Request) -> Response:
     type_ = request.path_params["type"]
     slug = request.path_params["slug"]
-    item = get_taxonomy(type_, slug)
-    if not item or not item.is_active:
+    item = get_taxonomy(slug)
+    if not item or (type_ and not item.slug.startswith(f"{type_}-")) or not item.is_active:
         return JSONResponse({"error": "not_found"}, status_code=404)
     return JSONResponse(item.to_dict())
 

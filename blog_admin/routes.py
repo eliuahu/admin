@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 from urllib.parse import quote
@@ -20,16 +21,34 @@ from .models import Post
 from .repository import (
     create_post,
     delete_post,
+    create_material,
+    create_taxonomy,
+    delete_material,
+    delete_taxonomy,
     ensure_unique_slug,
+    ensure_unique_material_slug,
+    ensure_unique_taxonomy_slug,
     get_post_by_slug,
+    get_material_by_slug,
+    get_taxonomy,
+    list_materials,
     list_posts,
+    list_taxonomies,
     update_post,
+    update_material,
+    update_taxonomy,
 )
 from .templates import (
     ADMIN_EDIT_BODY,
+    ADMIN_MATERIAL_EDIT_BODY,
+    ADMIN_MATERIAL_LIST_BODY,
+    ADMIN_MATERIAL_LIST_ROW,
     ADMIN_LIST_BODY,
     ADMIN_LIST_ROW,
     ADMIN_LOGIN_BODY,
+    ADMIN_TAXONOMY_EDIT_BODY,
+    ADMIN_TAXONOMY_LIST_BODY,
+    ADMIN_TAXONOMY_LIST_ROW,
     BASE_HTML,
     POST_VIEW_BODY,
     TINYMCE_HEAD,
@@ -39,17 +58,31 @@ from .utils import (
     make_session_cookie,
     parse_int,
     require_admin,
+    split_csv,
     slugify,
     strip_tags_keep_text,
     utc_now_iso,
+    is_basic_auth_valid,
 )
 from .telegram import TelegramError, send_telegram_document, send_telegram_message
+
+MATERIAL_STATUSES = ["draft", "published", "archived"]
+TAXONOMY_STATUSES = ["draft", "published", "archived"]
 
 
 def _safe_next(next_path: str) -> str:
     if next_path.startswith("/") and not next_path.startswith("//"):
         return next_path
     return "/admin"
+
+
+def _status_options(current: str, statuses: List[str]) -> str:
+    opts = []
+    for status in statuses:
+        selected = " selected" if status == current else ""
+        label = status.capitalize()
+        opts.append(f"<option value=\"{html.escape(status)}\"{selected}>{label}</option>")
+    return "".join(opts)
 
 
 async def admin_login(request: Request) -> Response:
@@ -303,6 +336,576 @@ async def admin_delete(request: Request) -> Response:
     return RedirectResponse(url="/admin", status_code=303)
 
 
+async def admin_material_list(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    page = parse_int(request.query_params.get("page"), 1, 1, 10_000)
+    page_size = parse_int(
+        request.query_params.get("page_size"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE
+    )
+    page_items, total = list_materials(
+        page=page,
+        page_size=page_size,
+        include_unpublished=True,
+        include_deleted=False,
+    )
+    page_count = max(1, (total + page_size - 1) // page_size)
+
+    rows = ""
+    for material in page_items:
+        taxonomy_labels = material.industries + material.solutions + material.technologies + material.services
+        taxonomies = "".join(
+            f'<span class="pill">{html.escape(slug)}</span>' for slug in taxonomy_labels[:8]
+        )
+        rows += ADMIN_MATERIAL_LIST_ROW.format(
+            title=html.escape(material.title),
+            type=html.escape(material.type),
+            seo_title=html.escape(material.meta_title),
+            taxonomies=taxonomies or "<span class=\"muted\">No taxonomies</span>",
+            status=html.escape(material.status),
+            published_at=html.escape(material.published_at),
+            updated_at=html.escape(material.updated_at),
+            slug=html.escape(material.slug),
+        )
+
+    def qs(new_page: int) -> str:
+        qp: List[str] = []
+        qp.append(f"page={new_page}")
+        qp.append(f"page_size={page_size}")
+        return "&".join(qp)
+
+    body = ADMIN_MATERIAL_LIST_BODY.format(
+        rows=rows,
+        page=page,
+        page_count=page_count,
+        total=total,
+        prev_qs=qs(max(1, page - 1)),
+        next_qs=qs(min(page_count, page + 1)),
+    )
+    return HTMLResponse(BASE_HTML.format(title="Portfolio materials", head_extra="", body=body))
+
+
+async def admin_material_new(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    body = ADMIN_MATERIAL_EDIT_BODY.format(
+        flash="",
+        action="/admin/materials/new",
+        title="",
+        slug="",
+        excerpt="",
+        industries="",
+        solutions="",
+        technologies="",
+        services="",
+        content_html="",
+        meta_title="",
+        meta_description="",
+        canonical="",
+        og_image="",
+        status_options=_status_options("draft", MATERIAL_STATUSES),
+        published_at=html.escape(utc_now_iso()),
+        created_at_display="(not saved yet)",
+        updated_at="(not saved yet)",
+        type_case_selected="selected",
+        type_solution_selected="",
+        cover_image="",
+        cover_alt="",
+        results="",
+        client_name="",
+        project_duration="",
+        team_size="",
+        client_hidden_checked="",
+    )
+    return HTMLResponse(
+        BASE_HTML.format(title="New material", head_extra=TINYMCE_HEAD, body=body)
+    )
+
+
+async def admin_material_new_post(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    form: FormData = await request.form()
+    payload = {
+        "title": (form.get("title") or "").strip(),
+        "slug": (form.get("slug") or "").strip(),
+        "type": (form.get("type") or "").strip() or "case_study",
+        "excerpt": (form.get("excerpt") or "").strip(),
+        "industries": split_csv(form.get("industries") or ""),
+        "solutions": split_csv(form.get("solutions") or ""),
+        "technologies": split_csv(form.get("technologies") or ""),
+        "services": split_csv(form.get("services") or ""),
+        "content_html": str(form.get("content_html") or ""),
+        "meta_title": (form.get("meta_title") or "").strip(),
+        "meta_description": (form.get("meta_description") or "").strip(),
+        "canonical": (form.get("canonical") or "").strip(),
+        "og_image": (form.get("og_image") or "").strip(),
+        "status": (form.get("status") or "draft").strip(),
+        "published_at": (form.get("published_at") or "").strip(),
+        "cover_image": (form.get("cover_image") or "").strip(),
+        "cover_alt": (form.get("cover_alt") or "").strip(),
+        "client_name": (form.get("client_name") or "").strip(),
+        "project_duration": (form.get("project_duration") or "").strip(),
+        "team_size": (form.get("team_size") or "").strip(),
+        "client_hidden": form.get("client_hidden") == "on",
+    }
+
+    results_raw = (form.get("results") or "").strip()
+    if results_raw:
+        try:
+            payload["results"] = json.loads(results_raw)
+        except json.JSONDecodeError:
+            payload["results"] = []
+            flash = '<div class="flash danger">Results must be valid JSON.</div>'
+            body = ADMIN_MATERIAL_EDIT_BODY.format(
+                flash=flash,
+                action="/admin/materials/new",
+                type_case_selected="selected" if payload["type"] == "case_study" else "",
+                type_solution_selected="selected" if payload["type"] == "solution" else "",
+                status_options=_status_options(payload["status"], MATERIAL_STATUSES),
+                created_at_display="(not saved yet)",
+                updated_at="(not saved yet)",
+                **{k: html.escape(str(v or "")) for k, v in payload.items()},
+                results=html.escape(results_raw),
+                client_hidden_checked="checked" if payload["client_hidden"] else "",
+            )
+            return HTMLResponse(
+                BASE_HTML.format(title="New material", head_extra=TINYMCE_HEAD, body=body),
+                status_code=400,
+            )
+
+    try:
+        material = create_material(**payload)
+    except ValueError as exc:
+        flash = '<div class="flash danger">' + html.escape(str(exc)) + "</div>"
+        body = ADMIN_MATERIAL_EDIT_BODY.format(
+            flash=flash,
+            action="/admin/materials/new",
+            type_case_selected="selected" if payload["type"] == "case_study" else "",
+            type_solution_selected="selected" if payload["type"] == "solution" else "",
+            status_options=_status_options(payload["status"], MATERIAL_STATUSES),
+            created_at_display="(not saved yet)",
+            updated_at="(not saved yet)",
+            **{k: html.escape(str(v or "")) for k, v in payload.items()},
+            results=html.escape(results_raw),
+            client_hidden_checked="checked" if payload["client_hidden"] else "",
+        )
+        return HTMLResponse(
+            BASE_HTML.format(title="New material", head_extra=TINYMCE_HEAD, body=body),
+            status_code=400,
+        )
+
+    return RedirectResponse(url=f"/admin/materials/edit/{quote(material.slug)}?saved=1", status_code=303)
+
+
+async def admin_material_edit(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    slug = request.path_params["slug"]
+    material = get_material_by_slug(slug)
+    if not material:
+        return PlainTextResponse("Not found", status_code=404)
+
+    flash = ""
+    if request.query_params.get("saved") == "1":
+        flash = '<div class="flash">Saved.</div>'
+
+    body = ADMIN_MATERIAL_EDIT_BODY.format(
+        flash=flash,
+        action=f"/admin/materials/edit/{html.escape(slug)}",
+        title=html.escape(material.title),
+        slug=html.escape(material.slug),
+        excerpt=html.escape(material.excerpt),
+        industries=html.escape(", ".join(material.industries or [])),
+        solutions=html.escape(", ".join(material.solutions or [])),
+        technologies=html.escape(", ".join(material.technologies or [])),
+        services=html.escape(", ".join(material.services or [])),
+        content_html=material.content_html,
+        meta_title=html.escape(material.meta_title),
+        meta_description=html.escape(material.meta_description),
+        canonical=html.escape(material.canonical or ""),
+        og_image=html.escape(material.og_image or ""),
+        status_options=_status_options(material.status, MATERIAL_STATUSES),
+        published_at=html.escape(material.published_at or ""),
+        created_at_display=html.escape(material.created_at),
+        updated_at=html.escape(material.updated_at),
+        type_case_selected="selected" if material.type == "case_study" else "",
+        type_solution_selected="selected" if material.type == "solution" else "",
+        cover_image=html.escape(material.cover_image or ""),
+        cover_alt=html.escape(material.cover_alt or ""),
+        results=html.escape(json.dumps(material.results or [])),
+        client_name=html.escape(material.client_name or ""),
+        project_duration=html.escape(material.project_duration or ""),
+        team_size=html.escape(str(material.team_size or "")),
+        client_hidden_checked="checked" if material.client_hidden else "",
+    )
+    return HTMLResponse(
+        BASE_HTML.format(title=f"Edit material {slug}", head_extra=TINYMCE_HEAD, body=body)
+    )
+
+
+async def admin_material_edit_post(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    old_slug = request.path_params["slug"]
+    material = get_material_by_slug(old_slug)
+    if not material:
+        return PlainTextResponse("Not found", status_code=404)
+
+    form: FormData = await request.form()
+    payload = {
+        "title": (form.get("title") or "").strip(),
+        "slug": (form.get("slug") or "").strip(),
+        "type": (form.get("type") or material.type).strip(),
+        "excerpt": (form.get("excerpt") or "").strip(),
+        "industries": split_csv(form.get("industries") or ""),
+        "solutions": split_csv(form.get("solutions") or ""),
+        "technologies": split_csv(form.get("technologies") or ""),
+        "services": split_csv(form.get("services") or ""),
+        "content_html": str(form.get("content_html") or ""),
+        "meta_title": (form.get("meta_title") or "").strip(),
+        "meta_description": (form.get("meta_description") or "").strip(),
+        "canonical": (form.get("canonical") or "").strip(),
+        "og_image": (form.get("og_image") or "").strip(),
+        "status": (form.get("status") or material.status).strip(),
+        "published_at": (form.get("published_at") or "").strip() or material.published_at,
+        "cover_image": (form.get("cover_image") or "").strip(),
+        "cover_alt": (form.get("cover_alt") or "").strip(),
+        "client_name": (form.get("client_name") or "").strip(),
+        "project_duration": (form.get("project_duration") or "").strip(),
+        "team_size": (form.get("team_size") or "").strip(),
+        "client_hidden": form.get("client_hidden") == "on",
+        "new_slug": (form.get("slug") or "").strip(),
+    }
+
+    results_raw = (form.get("results") or "").strip()
+    if results_raw:
+        try:
+            payload["results"] = json.loads(results_raw)
+        except json.JSONDecodeError:
+            payload["results"] = material.results or []
+            flash = '<div class="flash danger">Results must be valid JSON.</div>'
+            body = ADMIN_MATERIAL_EDIT_BODY.format(
+                flash=flash,
+                action=f"/admin/materials/edit/{html.escape(old_slug)}",
+                type_case_selected="selected" if payload["type"] == "case_study" else "",
+                type_solution_selected="selected" if payload["type"] == "solution" else "",
+                status_options=_status_options(payload["status"], MATERIAL_STATUSES),
+                created_at_display=html.escape(material.created_at),
+                updated_at=html.escape(material.updated_at),
+                **{k: html.escape(str(v or "")) for k, v in payload.items()},
+                results=html.escape(results_raw),
+                client_hidden_checked="checked" if payload["client_hidden"] else "",
+            )
+            return HTMLResponse(
+                BASE_HTML.format(title=f"Edit material {old_slug}", head_extra=TINYMCE_HEAD, body=body),
+                status_code=400,
+            )
+
+    try:
+        updated = update_material(old_slug, **payload)
+    except ValueError as exc:
+        flash = '<div class="flash danger">' + html.escape(str(exc)) + "</div>"
+        body = ADMIN_MATERIAL_EDIT_BODY.format(
+            flash=flash,
+            action=f"/admin/materials/edit/{html.escape(old_slug)}",
+            type_case_selected="selected" if payload["type"] == "case_study" else "",
+            type_solution_selected="selected" if payload["type"] == "solution" else "",
+            status_options=_status_options(payload["status"], MATERIAL_STATUSES),
+            created_at_display=html.escape(material.created_at),
+            updated_at=html.escape(material.updated_at),
+            **{k: html.escape(str(v or "")) for k, v in payload.items()},
+            results=html.escape(results_raw or json.dumps(material.results or [])),
+            client_hidden_checked="checked" if payload["client_hidden"] else "",
+        )
+        return HTMLResponse(
+            BASE_HTML.format(title=f"Edit material {old_slug}", head_extra=TINYMCE_HEAD, body=body),
+            status_code=400,
+        )
+
+    if not updated:
+        return PlainTextResponse("Not found", status_code=404)
+
+    return RedirectResponse(
+        url=f"/admin/materials/edit/{quote(updated.slug)}?saved=1", status_code=303
+    )
+
+
+async def admin_material_delete(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    slug = request.path_params["slug"]
+    delete_material(slug)
+    return RedirectResponse(url="/admin/materials", status_code=303)
+
+
+async def admin_taxonomy_list(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    taxonomies = list_taxonomies()
+    rows = ""
+    for tax in taxonomies:
+        rows += ADMIN_TAXONOMY_LIST_ROW.format(
+            name=html.escape(tax.name),
+            slug=html.escape(tax.slug),
+            seo_title=html.escape(tax.seo_title),
+            status=html.escape(tax.status),
+            updated_at=html.escape(tax.updated_at),
+        )
+
+    body = ADMIN_TAXONOMY_LIST_BODY.format(rows=rows)
+    return HTMLResponse(BASE_HTML.format(title="Taxonomies", head_extra="", body=body))
+
+
+async def admin_taxonomy_new(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    body = ADMIN_TAXONOMY_EDIT_BODY.format(
+        flash="",
+        action="/admin/taxonomies/new",
+        type_industry_selected="selected",
+        type_solution_selected="",
+        type_technology_selected="",
+        type_service_selected="",
+        sort_order="0",
+        is_active_checked="checked",
+        name="",
+        slug="",
+        description="",
+        seo_title="",
+        seo_description="",
+        seo_h1="",
+        canonical="",
+        status_options=_status_options("draft", TAXONOMY_STATUSES),
+        updated_at="(not saved yet)",
+    )
+    return HTMLResponse(BASE_HTML.format(title="New taxonomy", head_extra="", body=body))
+
+
+async def admin_taxonomy_new_post(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    form: FormData = await request.form()
+    type_val = (form.get("type") or "industry").strip()
+    name = (form.get("name") or "").strip()
+    slug_raw = (form.get("slug") or "").strip()
+    description = (form.get("description") or "").strip()
+    seo_title = (form.get("seo_title") or "").strip()
+    seo_description = (form.get("seo_description") or "").strip()
+    seo_h1 = (form.get("seo_h1") or "").strip()
+    canonical = (form.get("canonical") or "").strip()
+    sort_order = parse_int(form.get("sort_order"), 0, -1000000, 1000000)
+    is_active = form.get("is_active") == "on"
+    status = (form.get("status") or "").strip()
+
+    errors: List[str] = []
+    if not name:
+        errors.append("Name is required")
+    if not slug_raw:
+        errors.append("Slug is required")
+    if not description:
+        errors.append("Description is required")
+    if not seo_title:
+        errors.append("SEO title is required")
+    if not seo_description:
+        errors.append("SEO description is required")
+    if status not in TAXONOMY_STATUSES:
+        errors.append("Status must be draft, published, or archived")
+
+    if errors:
+        flash = '<div class="flash"><div class="error">' + ". ".join(errors) + "</div></div>"
+        body = ADMIN_TAXONOMY_EDIT_BODY.format(
+            flash=flash,
+            action="/admin/taxonomies/new",
+            type_industry_selected="selected" if type_val == "industry" else "",
+            type_solution_selected="selected" if type_val == "solution" else "",
+            type_technology_selected="selected" if type_val == "technology" else "",
+            type_service_selected="selected" if type_val == "service" else "",
+            sort_order=sort_order,
+            is_active_checked="checked" if is_active else "",
+            name=html.escape(name),
+            slug=html.escape(slug_raw),
+            description=html.escape(description),
+            seo_title=html.escape(seo_title),
+            seo_description=html.escape(seo_description),
+            seo_h1=html.escape(seo_h1),
+            canonical=html.escape(canonical),
+            status_options=_status_options(status, TAXONOMY_STATUSES),
+            updated_at="(not saved yet)",
+        )
+        return HTMLResponse(
+            BASE_HTML.format(title="New taxonomy", head_extra="", body=body),
+            status_code=400,
+        )
+
+    slug = ensure_unique_taxonomy_slug(slug_raw or name, type_=type_val)
+    create_taxonomy(
+        type=type_val,
+        slug=slug,
+        name=name,
+        description=description,
+        seo_title=seo_title,
+        seo_description=seo_description,
+        seo_h1=seo_h1,
+        canonical=canonical,
+        sort_order=sort_order,
+        is_active=is_active,
+        status=status,
+    )
+    return RedirectResponse(url=f"/admin/taxonomies/edit/{quote(slug)}?saved=1", status_code=303)
+
+
+async def admin_taxonomy_edit(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    slug = request.path_params["slug"]
+    taxonomy = get_taxonomy(slug)
+    if not taxonomy:
+        return PlainTextResponse("Not found", status_code=404)
+
+    flash = ""
+    if request.query_params.get("saved") == "1":
+        flash = '<div class="flash">Saved.</div>'
+
+    body = ADMIN_TAXONOMY_EDIT_BODY.format(
+        flash=flash,
+        action=f"/admin/taxonomies/edit/{html.escape(slug)}",
+        type_industry_selected="selected" if taxonomy.type == "industry" else "",
+        type_solution_selected="selected" if taxonomy.type == "solution" else "",
+        type_technology_selected="selected" if taxonomy.type == "technology" else "",
+        type_service_selected="selected" if taxonomy.type == "service" else "",
+        sort_order=taxonomy.sort_order,
+        is_active_checked="checked" if taxonomy.is_active else "",
+        name=html.escape(taxonomy.name),
+        slug=html.escape(taxonomy.slug),
+        description=html.escape(taxonomy.description),
+        seo_title=html.escape(taxonomy.seo_title),
+        seo_description=html.escape(taxonomy.seo_description),
+        seo_h1=html.escape(taxonomy.seo_h1 or ""),
+        canonical=html.escape(taxonomy.canonical or ""),
+        status_options=_status_options(taxonomy.status, TAXONOMY_STATUSES),
+        updated_at=html.escape(taxonomy.updated_at),
+    )
+    return HTMLResponse(BASE_HTML.format(title=f"Edit taxonomy {slug}", head_extra="", body=body))
+
+
+async def admin_taxonomy_edit_post(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    old_slug = request.path_params["slug"]
+    taxonomy = get_taxonomy(old_slug)
+    if not taxonomy:
+        return PlainTextResponse("Not found", status_code=404)
+
+    form: FormData = await request.form()
+    type_val = (form.get("type") or taxonomy.type).strip()
+    name = (form.get("name") or "").strip()
+    slug_raw = (form.get("slug") or "").strip()
+    description = (form.get("description") or "").strip()
+    seo_title = (form.get("seo_title") or "").strip()
+    seo_description = (form.get("seo_description") or "").strip()
+    seo_h1 = (form.get("seo_h1") or "").strip()
+    canonical = (form.get("canonical") or "").strip()
+    sort_order = parse_int(form.get("sort_order"), taxonomy.sort_order, -1000000, 1000000)
+    is_active = form.get("is_active") == "on"
+    status = (form.get("status") or "").strip()
+
+    errors: List[str] = []
+    if not name:
+        errors.append("Name is required")
+    if not slug_raw:
+        errors.append("Slug is required")
+    if not description:
+        errors.append("Description is required")
+    if not seo_title:
+        errors.append("SEO title is required")
+    if not seo_description:
+        errors.append("SEO description is required")
+    if status not in TAXONOMY_STATUSES:
+        errors.append("Status must be draft, published, or archived")
+
+    if errors:
+        flash = '<div class="flash"><div class="error">' + ". ".join(errors) + "</div></div>"
+        body = ADMIN_TAXONOMY_EDIT_BODY.format(
+            flash=flash,
+            action=f"/admin/taxonomies/edit/{html.escape(old_slug)}",
+            type_industry_selected="selected" if type_val == "industry" else "",
+            type_solution_selected="selected" if type_val == "solution" else "",
+            type_technology_selected="selected" if type_val == "technology" else "",
+            type_service_selected="selected" if type_val == "service" else "",
+            sort_order=sort_order,
+            is_active_checked="checked" if is_active else "",
+            name=html.escape(name),
+            slug=html.escape(slug_raw),
+            description=html.escape(description),
+            seo_title=html.escape(seo_title),
+            seo_description=html.escape(seo_description),
+            seo_h1=html.escape(seo_h1),
+            canonical=html.escape(canonical),
+            status_options=_status_options(status, TAXONOMY_STATUSES),
+            updated_at=html.escape(taxonomy.updated_at),
+        )
+        return HTMLResponse(
+            BASE_HTML.format(title=f"Edit taxonomy {old_slug}", head_extra="", body=body),
+            status_code=400,
+        )
+
+    new_slug = slugify(slug_raw) if slug_raw else slugify(name)
+    if new_slug != old_slug:
+        new_slug = ensure_unique_taxonomy_slug(new_slug, type_=type_val, exclude_slug=old_slug)
+
+    updated = update_taxonomy(
+        old_slug,
+        new_slug=new_slug,
+        type=type_val,
+        name=name,
+        description=description,
+        seo_title=seo_title,
+        seo_description=seo_description,
+        seo_h1=seo_h1,
+        canonical=canonical,
+        sort_order=sort_order,
+        is_active=is_active,
+        status=status,
+    )
+    if not updated:
+        return PlainTextResponse("Not found", status_code=404)
+
+    return RedirectResponse(url=f"/admin/taxonomies/edit/{quote(new_slug)}?saved=1", status_code=303)
+
+
+async def admin_taxonomy_delete(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    slug = request.path_params["slug"]
+    delete_taxonomy(slug)
+    return RedirectResponse(url="/admin/taxonomies", status_code=303)
+
+
 async def view_post(request: Request) -> Response:
     slug = request.path_params["slug"]
     post = get_post_by_slug(slug)
@@ -318,6 +921,20 @@ async def view_post(request: Request) -> Response:
         content_html=post.content_html,
     )
     return HTMLResponse(BASE_HTML.format(title=post.title, head_extra="", body=body))
+
+
+async def api_get_material(request: Request) -> Response:
+    slug = request.path_params["slug"]
+    material = get_material_by_slug(slug)
+    if not material:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+
+    if material.status != "published" and not (
+        is_basic_auth_valid(request) or is_session_valid(request)
+    ):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+
+    return JSONResponse(material.to_dict())
 
 
 def _ensure_text(value: Any) -> str:
@@ -448,6 +1065,42 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                             "properties": {"content_html": {"type": "string"}},
                         },
                     ]
+                },
+                "PortfolioMaterial": {
+                    "type": "object",
+                    "required": [
+                        "slug",
+                        "title",
+                        "summary",
+                        "content_html",
+                        "taxonomy_slugs",
+                        "seo_title",
+                        "seo_description",
+                        "status",
+                        "published_at",
+                        "created_at",
+                        "updated_at",
+                    ],
+                    "properties": {
+                        "slug": {"type": "string"},
+                        "title": {"type": "string"},
+                        "summary": {"type": "string"},
+                        "content_html": {"type": "string"},
+                        "taxonomy_slugs": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Associated taxonomy slugs",
+                        },
+                        "seo_title": {"type": "string"},
+                        "seo_description": {"type": "string"},
+                        "status": {
+                            "type": "string",
+                            "enum": ["draft", "published", "archived"],
+                        },
+                        "published_at": {"type": "string"},
+                        "created_at": {"type": "string"},
+                        "updated_at": {"type": "string"},
+                    },
                 },
                 "PostListResponse": {
                     "type": "object",
@@ -656,6 +1309,28 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                         "401": {"description": "Unauthorized"},
                     },
                 },
+            },
+            "/media/{slug}": {
+                "get": {
+                    "summary": "Get portfolio material by slug",
+                    "description": "Returns published portfolio material content. Draft and archived items are available with Basic Auth.",
+                    "parameters": [
+                        {
+                            "name": "slug",
+                            "in": "path",
+                            "required": True,
+                            "schema": {"type": "string"},
+                        }
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PortfolioMaterial"}}},
+                        },
+                        "404": {"description": "Not found"},
+                    },
+                    "security": [{"basicAuth": []}],
+                }
             },
             "/api/posts/{slug}": {
                 "get": {

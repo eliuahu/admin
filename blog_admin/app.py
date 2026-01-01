@@ -22,6 +22,30 @@ routes_list = [
     Route("/admin/edit/{slug:str}", routes.admin_edit, methods=["GET"]),
     Route("/admin/edit/{slug:str}", routes.admin_edit_post, methods=["POST"]),
     Route("/admin/delete/{slug:str}", routes.admin_delete, methods=["GET"]),
+    Route("/admin/materials", routes.admin_material_list, methods=["GET"]),
+    Route("/admin/materials/new", routes.admin_material_new, methods=["GET"]),
+    Route("/admin/materials/new", routes.admin_material_new_post, methods=["POST"]),
+    Route(
+        "/admin/materials/edit/{slug:str}", routes.admin_material_edit, methods=["GET"]
+    ),
+    Route(
+        "/admin/materials/edit/{slug:str}", routes.admin_material_edit_post, methods=["POST"]
+    ),
+    Route(
+        "/admin/materials/delete/{slug:str}", routes.admin_material_delete, methods=["GET"]
+    ),
+    Route("/admin/taxonomies", routes.admin_taxonomy_list, methods=["GET"]),
+    Route("/admin/taxonomies/new", routes.admin_taxonomy_new, methods=["GET"]),
+    Route("/admin/taxonomies/new", routes.admin_taxonomy_new_post, methods=["POST"]),
+    Route(
+        "/admin/taxonomies/edit/{slug:str}", routes.admin_taxonomy_edit, methods=["GET"]
+    ),
+    Route(
+        "/admin/taxonomies/edit/{slug:str}", routes.admin_taxonomy_edit_post, methods=["POST"]
+    ),
+    Route(
+        "/admin/taxonomies/delete/{slug:str}", routes.admin_taxonomy_delete, methods=["GET"]
+    ),
     Route("/p/{slug:str}", routes.view_post, methods=["GET"]),
     Route("/openapi.json", routes.serve_openapi, methods=["GET"]),
     Route("/docs", routes.swagger_ui, methods=["GET"]),
@@ -32,6 +56,7 @@ routes_list = [
     Route("/api/posts/{slug:str}", routes.api_get_post, methods=["GET"]),
     Route("/api/posts/{slug:str}", routes.api_update_post, methods=["PUT"]),
     Route("/api/posts/{slug:str}", routes.api_delete_post, methods=["DELETE"]),
+    Route("/media/{slug:str}", routes.api_get_material, methods=["GET"]),
 ]
 
 middleware = [

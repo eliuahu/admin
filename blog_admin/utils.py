@@ -7,10 +7,12 @@ import json
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import uuid4
 
+from PIL import Image, UnidentifiedImageError
 import jwt
 from starlette.datastructures import UploadFile
 from starlette.requests import Request
@@ -221,18 +223,43 @@ def resolve_public_base(request: Optional[Request] = None, base_url: Optional[st
 def save_upload_content(filename: str, content: bytes, *, prefix: Optional[str] = None) -> str:
     if not filename:
         filename = "upload.bin"
-    ext = Path(filename).suffix or ".bin"
+
+    converted = _convert_image_to_webp(content)
+    ext = ".webp" if converted else Path(filename).suffix or ".bin"
+    content_to_write = converted or content
     safe_prefix = slugify(prefix or Path(filename).stem or uuid4().hex)
     unique_name = f"{safe_prefix}-{uuid4().hex}{ext}"
     dest = UPLOAD_DIR / unique_name
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(content)
+    dest.write_bytes(content_to_write)
 
     # Return a path that can be used by the client instead of the server's
     # absolute filesystem path.
     client_path = f"/{UPLOAD_DIR.name}/{unique_name}"
     base = resolve_public_base()
     return f"{base}{client_path}" if base else client_path
+
+
+def _convert_image_to_webp(content: bytes) -> Optional[bytes]:
+    if not content:
+        return None
+
+    try:
+        with Image.open(BytesIO(content)) as img:
+            if (img.format or "").upper() == "WEBP":
+                return content
+
+            mode = "RGBA" if img.mode in ("RGBA", "LA", "P") else "RGB"
+            if img.mode != mode:
+                img = img.convert(mode)
+
+            output = BytesIO()
+            img.save(output, format="WEBP", quality=85, method=6)
+            return output.getvalue()
+    except UnidentifiedImageError:
+        return None
+    except Exception:
+        return None
 
 
 def client_upload_path(

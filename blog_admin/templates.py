@@ -41,6 +41,7 @@ BASE_HTML = """<!doctype html>
     <span class="muted" style="margin-left:10px;">Disk-backed • Starlette • Single file</span>
   </div>
   <div class="links">
+    <a href="/admin/portfolio">Portfolio</a>
     <a href="/docs">API Docs</a>
     <a href="/admin/logout" style="margin-left:12px;">Logout</a>
   </div>
@@ -131,7 +132,7 @@ ADMIN_LIST_ROW = """
 ADMIN_EDIT_BODY = """
 {flash}
 <div class="card">
-  <form method="post" action="{action}">
+  <form method="post" action="{action}" enctype="multipart/form-data">
     <div class="row">
       <div>
         <label>Title</label>
@@ -154,8 +155,18 @@ ADMIN_EDIT_BODY = """
       </div>
     </div>
 
-    <label style="margin-top:10px;">Content (HTML)</label>
-    <textarea id="content_html" name="content_html" rows="14">{content_html}</textarea>
+    <div class="row" style="align-items:flex-start;">
+      <div style="flex: 1 1 0%;">
+        <label style="margin-top:10px;">Content (HTML)</label>
+        <textarea id="content_html" name="content_html" rows="14">{content_html}</textarea>
+      </div>
+      <div style="max-width:260px;">
+        <label style="margin-top:10px;">Upload HTML file</label>
+        <input type="file" name="content_html_file" accept=".html,text/html" />
+        <div class="muted">If provided, the upload replaces the editor content on save.</div>
+        {download_link}
+      </div>
+    </div>
 
     <div class="row" style="margin-top:10px;">
       <div>
@@ -169,6 +180,179 @@ ADMIN_EDIT_BODY = """
       <button type="submit">Save</button>
       <a href="/admin"><button type="button" class="secondary">Back</button></a>
       {maybe_view}
+    </div>
+
+    <div class="muted" style="margin-top:10px;">
+      Created: {created_at_display} • Updated: {updated_at}
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <div class="muted" style="margin-bottom:8px;">Preview</div>
+  <div class="preview" id="preview"></div>
+</div>
+
+<script>
+  function updatePreview() {{
+    const html = tinymce.get('content_html')?.getContent() || document.getElementById('content_html').value;
+    document.getElementById('preview').innerHTML = html;
+  }}
+  setInterval(updatePreview, 700);
+</script>
+  """
+
+PORTFOLIO_LIST_ROW = """
+<tr>
+  <td>
+    <div><strong>{title}</strong></div>
+    <div class="muted">{industries}</div>
+  </td>
+  <td class="muted">{status}</td>
+  <td class="muted">{publish_date}</td>
+  <td class="muted">{slug}</td>
+  <td class="actions">
+    <a href="/admin/portfolio/{slug}">Edit</a>
+    <a class="danger" href="/admin/portfolio/{slug}/delete" onclick="return confirm('Delete this material?')">Delete</a>
+  </td>
+</tr>
+"""
+
+PORTFOLIO_LIST_BODY = """
+<div class="topbar">
+  <form method="get" action="/admin/portfolio">
+    <input type="text" name="industry" placeholder="Industry" value="{industry}" />
+    <input type="text" name="technology" placeholder="Technology" value="{technology}" />
+    <input type="text" name="solution" placeholder="Solution" value="{solution}" />
+    <input type="text" name="service" placeholder="Service" value="{service}" />
+    <select name="status">
+      <option value="">Any status</option>
+      <option value="active" {status_active}>Active</option>
+      <option value="inactive" {status_inactive}>Inactive</option>
+    </select>
+    <button type="submit" class="secondary">Filter</button>
+  </form>
+  <div>
+    <a href="/admin/portfolio/new"><button>+ New portfolio item</button></a>
+  </div>
+</div>
+
+<div class="card">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:34%">Title</th>
+        <th>Status</th>
+        <th>Publish date</th>
+        <th>Slug</th>
+        <th style="width:18%">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {rows}
+    </tbody>
+  </table>
+
+  <div class="muted" style="margin-top:10px;">
+    Page {page} of {page_count} • Total {total} •
+    <a href="/admin/portfolio?{prev_qs}">Prev</a> |
+    <a href="/admin/portfolio?{next_qs}">Next</a>
+  </div>
+</div>
+"""
+
+PORTFOLIO_EDIT_BODY = """
+{flash}
+<div class="card">
+  <form method="post" action="{action}" enctype="multipart/form-data">
+    <div class="row">
+      <div>
+        <label>Title</label>
+        <input type="text" name="title" value="{title}" required />
+      </div>
+      <div>
+        <label>SEO Slug (URL)</label>
+        <input type="text" name="slug" value="{slug}" placeholder="portfolio-item" />
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <label>Description</label>
+        <textarea name="description" rows="3">{description}</textarea>
+      </div>
+      <div>
+        <label>Status</label>
+        <select name="status">
+          <option value="active" {status_active}>Active</option>
+          <option value="inactive" {status_inactive}>Inactive</option>
+        </select>
+        <label style="margin-top:10px;">Publish date (ISO 8601)</label>
+        <input type="text" name="publish_date" value="{publish_date}" placeholder="YYYY-MM-DDTHH:MM:SS+00:00" />
+      </div>
+    </div>
+
+    <div class="row" style="align-items:flex-start;">
+      <div style="flex: 1 1 0%;">
+        <label style="margin-top:10px;">Content (HTML)</label>
+        <textarea id="content_html" name="content_html" rows="14">{content_html}</textarea>
+      </div>
+      <div style="max-width:260px;">
+        <label style="margin-top:10px;">Upload HTML file</label>
+        <input type="file" name="content_html_file" accept=".html,text/html" />
+        <div class="muted">If provided, the upload replaces the editor content on save.</div>
+        {download_link}
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:10px;">
+      <div>
+        <label>Industries (comma separated)</label>
+        <input type="text" name="industries" value="{industries}" />
+        <label style="margin-top:10px;">Technologies (comma separated)</label>
+        <input type="text" name="technologies" value="{technologies}" />
+      </div>
+      <div>
+        <label>Solutions (comma separated)</label>
+        <input type="text" name="solutions" value="{solutions}" />
+        <label style="margin-top:10px;">Services (comma separated)</label>
+        <input type="text" name="services" value="{services}" />
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:10px;">
+      <div>
+        <label>Primary image</label>
+        <input type="file" name="image" accept="image/*" />
+        <div class="muted">Current: {image_current}</div>
+        <input type="text" name="image_alt" value="{image_alt}" placeholder="Image ALT text" />
+      </div>
+      <div>
+        <label>SEO image (Open Graph)</label>
+        <input type="file" name="seo_image" accept="image/*" />
+        <div class="muted">Current: {seo_image_current}</div>
+        <input type="text" name="seo_image_alt" value="{seo_image_alt}" placeholder="SEO image ALT text" />
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:10px;">
+      <div>
+        <label>SEO title</label>
+        <input type="text" name="seo_title" value="{seo_title}" />
+        <label style="margin-top:10px;">SEO description</label>
+        <textarea name="seo_description" rows="3">{seo_description}</textarea>
+      </div>
+      <div>
+        <label>SEO keywords</label>
+        <input type="text" name="seo_keywords" value="{seo_keywords}" placeholder="keyword1, keyword2" />
+        <label style="margin-top:10px;">Canonical SEO slug</label>
+        <input type="text" name="seo_slug" value="{seo_slug}" placeholder="slug-for-open-graph" />
+      </div>
+    </div>
+
+    <div style="display:flex; gap:10px; margin-top: 12px; flex-wrap:wrap;">
+      <button type="submit">Save</button>
+      <a href="/admin/portfolio"><button type="button" class="secondary">Back</button></a>
     </div>
 
     <div class="muted" style="margin-top:10px;">

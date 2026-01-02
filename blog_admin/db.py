@@ -55,20 +55,21 @@ def _ensure_mysql_longtext() -> None:
         return
 
     inspector = inspect(engine)
-    try:
-        columns = inspector.get_columns("posts")
-    except Exception:
-        # Table does not exist yet; create_all will handle it on next run.
-        return
+    for table in ("posts", "portfolio_materials"):
+        try:
+            columns = inspector.get_columns(table)
+        except Exception:
+            # Table does not exist yet; create_all will handle it on next run.
+            continue
 
-    for column in columns:
-        if column.get("name") == "content_html":
-            if column.get("type").__class__.__name__.lower() == "longtext":
-                return
+        for column in columns:
+            if column.get("name") == "content_html":
+                if column.get("type").__class__.__name__.lower() == "longtext":
+                    break
 
-            with engine.begin() as conn:
-                conn.execute(text("ALTER TABLE posts MODIFY content_html LONGTEXT"))
-            return
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE {table} MODIFY content_html LONGTEXT"))
+                break
 
 
 __all__ = ["DATABASE_URL", "engine", "get_session", "session_scope", "init_db"]

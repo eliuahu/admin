@@ -4,7 +4,8 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import RedirectResponse
-from starlette.routing import Route
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
 
 from .db import init_db
 from . import config
@@ -54,6 +55,11 @@ routes_list = [
     Route("/api/lists/technologies", routes.api_list_technologies, methods=["GET"]),
     Route("/api/lists/solutions", routes.api_list_solutions, methods=["GET"]),
     Route("/api/lists/services", routes.api_list_services, methods=["GET"]),
+    Mount(
+        f"/{config.UPLOAD_DIR.name}",
+        app=StaticFiles(directory=config.UPLOAD_DIR),
+        name="uploads",
+    ),
 ]
 
 middleware = [

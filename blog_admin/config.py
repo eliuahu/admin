@@ -16,6 +16,10 @@ MAX_PAGE_SIZE = 100
 DEFAULT_PAGE_SIZE = 10
 DEFAULT_PORT = 8001
 
+# Base URL for building public links to uploaded assets (e.g. "https://api.example.com").
+# If unset, upload links will remain relative (e.g. "/uploads/abc.png").
+PUBLIC_BASE_URL = os.environ.get("BLOG_PUBLIC_BASE_URL", "").rstrip("/")
+
 JWT_SECRET = os.environ.get("BLOG_JWT_SECRET", "change-me")
 JWT_EXPIRES_SECONDS = int(os.environ.get("BLOG_JWT_EXPIRES", 60 * 60))
 

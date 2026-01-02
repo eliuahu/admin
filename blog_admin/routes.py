@@ -54,6 +54,7 @@ from .utils import (
     make_session_cookie,
     parse_int,
     require_admin,
+    resolve_public_base,
     save_upload_content,
     slugify,
     strip_tags_keep_text,
@@ -1532,11 +1533,13 @@ async def api_list_portfolio_materials(request: Request) -> Response:
         service=service or None,
     )
 
+    base_url = resolve_public_base(request)
+
     body = {
         "page": page,
         "page_size": page_size,
         "total": total,
-        "items": [m.to_summary() for m in items],
+        "items": [m.to_summary(request=request, base_url=base_url) for m in items],
     }
     return JSONResponse(body)
 
@@ -1546,7 +1549,8 @@ async def api_get_portfolio_material(request: Request) -> Response:
     material = get_portfolio_by_slug(slug)
     if not material:
         return JSONResponse({"error": "not_found"}, status_code=404)
-    return JSONResponse(material.to_dict())
+    base_url = resolve_public_base(request)
+    return JSONResponse(material.to_dict(request=request, base_url=base_url))
 
 
 async def api_create_portfolio_material(request: Request) -> Response:
@@ -1582,7 +1586,8 @@ async def api_create_portfolio_material(request: Request) -> Response:
         seo_image_alt=payload.get("seo_image_alt"),
     )
     logger.info("Portfolio material created via API", extra={"slug": created.slug})
-    return JSONResponse(created.to_dict(), status_code=201)
+    base_url = resolve_public_base(request)
+    return JSONResponse(created.to_dict(request=request, base_url=base_url), status_code=201)
 
 
 async def api_update_portfolio_material(request: Request) -> Response:
@@ -1625,7 +1630,8 @@ async def api_update_portfolio_material(request: Request) -> Response:
     if not updated:
         return JSONResponse({"error": "not_found"}, status_code=404)
     logger.info("Portfolio material updated via API", extra={"slug": updated.slug})
-    return JSONResponse(updated.to_dict())
+    base_url = resolve_public_base(request)
+    return JSONResponse(updated.to_dict(request=request, base_url=base_url))
 
 
 async def api_delete_portfolio_material(request: Request) -> Response:

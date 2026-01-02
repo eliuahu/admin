@@ -274,6 +274,7 @@ ADMIN_UPLOADS_BODY_UPLOAD = """
       <span class="muted">Uploaded files are served from the public uploads directory.</span>
     </div>
   </form>
+  <div class="muted" style="margin-top:10px;">API: POST /api/uploads (multipart/form-data with <code>upload</code> and optional <code>prefix</code>), list via GET /api/uploads. Requires admin auth.</div>
 </div>
 
 <div class="card">

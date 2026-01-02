@@ -191,6 +191,19 @@ def is_session_valid(request: Request) -> bool:
     return hmac.compare_digest(sig, _session_signature(username))
 
 
+def resolve_public_base(request: Optional[Request] = None, base_url: Optional[str] = None) -> str:
+    candidate = (base_url or PUBLIC_BASE_URL).rstrip("/")
+    if candidate:
+        return candidate
+
+    if request:
+        url = request.url
+        if url.scheme and url.netloc:
+            return f"{url.scheme}://{url.netloc}"
+
+    return ""
+
+
 def save_upload_content(filename: str, content: bytes, *, prefix: Optional[str] = None) -> str:
     if not filename:
         filename = "upload.bin"
@@ -204,10 +217,13 @@ def save_upload_content(filename: str, content: bytes, *, prefix: Optional[str] 
     # Return a path that can be used by the client instead of the server's
     # absolute filesystem path.
     client_path = f"/{UPLOAD_DIR.name}/{unique_name}"
-    return f"{PUBLIC_BASE_URL}{client_path}" if PUBLIC_BASE_URL else client_path
+    base = resolve_public_base()
+    return f"{base}{client_path}" if base else client_path
 
 
-def client_upload_path(path: Optional[str]) -> Optional[str]:
+def client_upload_path(
+    path: Optional[str], *, request: Optional[Request] = None, base_url: Optional[str] = None
+) -> Optional[str]:
     if not path:
         return None
 
@@ -225,9 +241,14 @@ def client_upload_path(path: Optional[str]) -> Optional[str]:
     except Exception:
         return path
 
-    client_path = f"/{UPLOAD_DIR.name}/{Path(path).name}" if resolved_path.startswith(resolved_upload_dir) else path
+    client_path = (
+        f"/{UPLOAD_DIR.name}/{Path(path).name}"
+        if resolved_path.startswith(resolved_upload_dir)
+        else path
+    )
 
-    return f"{PUBLIC_BASE_URL}{client_path}" if PUBLIC_BASE_URL else client_path
+    base = resolve_public_base(request=request, base_url=base_url)
+    return f"{base}{client_path}" if base else client_path
 
 
 def ensure_list_of_strings(value: Any) -> List[str]:
@@ -270,6 +291,7 @@ __all__ = [
     "is_session_valid",
     "save_upload_content",
     "client_upload_path",
+    "resolve_public_base",
     "ensure_list_of_strings",
     "ADMIN_USER",
     "ADMIN_PASS",

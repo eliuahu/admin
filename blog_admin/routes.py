@@ -42,8 +42,11 @@ from .templates import (
     ADMIN_LIST_ROW,
     ADMIN_LOGIN_BODY,
     BASE_HTML,
-    ADMIN_UPLOADS_BODY,
+    ADMIN_UPLOADS_BODY_GALLERY,
+    ADMIN_UPLOADS_BODY_UPLOAD,
+    ADMIN_UPLOADS_GALLERY_CARD,
     ADMIN_UPLOADS_ROW,
+    ADMIN_UPLOADS_TABS,
     PORTFOLIO_EDIT_BODY,
     PORTFOLIO_LIST_BODY,
     PORTFOLIO_LIST_ROW,
@@ -171,20 +174,47 @@ async def admin_uploads(request: Request) -> Response:
     if auth_resp:
         return auth_resp
 
+    tab = (request.query_params.get("tab") or "upload").strip().lower()
+    tab = "gallery" if tab == "gallery" else "upload"
     flash_text = (request.query_params.get("flash") or "").strip()
     flash = f'<div class="flash">{html.escape(flash_text)}</div>' if flash_text else ""
 
     rows = ""
+    cards = ""
     for upload in _recent_uploads():
+        escaped_url = html.escape(upload["url"])
+        escaped_name = html.escape(upload["name"])
+        escaped_size = html.escape(upload["size"])
+        escaped_updated = html.escape(upload["updated_at"])
+
         rows += ADMIN_UPLOADS_ROW.format(
-            filename=html.escape(upload["name"]),
-            size=html.escape(upload["size"]),
-            url=html.escape(upload["url"]),
-            updated_at=html.escape(upload["updated_at"]),
+            filename=escaped_name,
+            size=escaped_size,
+            url=escaped_url,
+            updated_at=escaped_updated,
+        )
+        cards += ADMIN_UPLOADS_GALLERY_CARD.format(
+            filename=escaped_name,
+            size=escaped_size,
+            url=escaped_url,
+            updated_at=escaped_updated,
         )
 
     rows = rows or "<tr><td colspan='3' class='muted'>No uploads yet.</td></tr>"
-    body = ADMIN_UPLOADS_BODY.format(flash=flash, rows=rows)
+    tabs = ADMIN_UPLOADS_TABS.format(
+        upload_active="active" if tab == "upload" else "",
+        gallery_active="active" if tab == "gallery" else "",
+    )
+
+    if tab == "gallery":
+        body = ADMIN_UPLOADS_BODY_GALLERY.format(
+            tabs=tabs,
+            flash=flash,
+            maybe_empty="<div class='muted'>No uploads yet.</div>" if not cards else "",
+            items=cards,
+        )
+    else:
+        body = ADMIN_UPLOADS_BODY_UPLOAD.format(tabs=tabs, flash=flash, rows=rows)
     return HTMLResponse(BASE_HTML.format(title="Uploads", head_extra="", body=body))
 
 

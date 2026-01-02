@@ -132,7 +132,7 @@ ADMIN_LIST_ROW = """
 ADMIN_EDIT_BODY = """
 {flash}
 <div class="card">
-  <form method="post" action="{action}">
+  <form method="post" action="{action}" enctype="multipart/form-data">
     <div class="row">
       <div>
         <label>Title</label>
@@ -155,8 +155,18 @@ ADMIN_EDIT_BODY = """
       </div>
     </div>
 
-    <label style="margin-top:10px;">Content (HTML)</label>
-    <textarea id="content_html" name="content_html" rows="14">{content_html}</textarea>
+    <div class="row" style="align-items:flex-start;">
+      <div style="flex: 1 1 0%;">
+        <label style="margin-top:10px;">Content (HTML)</label>
+        <textarea id="content_html" name="content_html" rows="14">{content_html}</textarea>
+      </div>
+      <div style="max-width:260px;">
+        <label style="margin-top:10px;">Upload HTML file</label>
+        <input type="file" name="content_html_file" accept=".html,text/html" />
+        <div class="muted">If provided, the upload replaces the editor content on save.</div>
+        {download_link}
+      </div>
+    </div>
 
     <div class="row" style="margin-top:10px;">
       <div>
@@ -282,8 +292,18 @@ PORTFOLIO_EDIT_BODY = """
       </div>
     </div>
 
-    <label style="margin-top:10px;">Content (HTML)</label>
-    <textarea id="content_html" name="content_html" rows="14">{content_html}</textarea>
+    <div class="row" style="align-items:flex-start;">
+      <div style="flex: 1 1 0%;">
+        <label style="margin-top:10px;">Content (HTML)</label>
+        <textarea id="content_html" name="content_html" rows="14">{content_html}</textarea>
+      </div>
+      <div style="max-width:260px;">
+        <label style="margin-top:10px;">Upload HTML file</label>
+        <input type="file" name="content_html_file" accept=".html,text/html" />
+        <div class="muted">If provided, the upload replaces the editor content on save.</div>
+        {download_link}
+      </div>
+    </div>
 
     <div class="row" style="margin-top:10px;">
       <div>

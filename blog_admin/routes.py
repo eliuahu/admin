@@ -174,6 +174,7 @@ async def admin_new(request: Request) -> Response:
         description="",
         tags="",
         content_html="",
+        download_link="",
         created_at_input=html.escape(utc_now_iso()),
         created_at_display="(not saved yet)",
         updated_at="(not saved yet)",
@@ -198,7 +199,10 @@ async def admin_new_post(request: Request) -> Response:
     tags_raw = (form.get("tags") or "").strip()
     tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
 
+    html_upload = form.get("content_html_file")
     content_html = str(form.get("content_html") or "")
+    if isinstance(html_upload, UploadFile) and html_upload.filename:
+        content_html = await _read_upload_text(html_upload)
     description = (form.get("description") or "").strip()
     if not description:
         description = strip_tags_keep_text(content_html).strip()[:160]
@@ -249,6 +253,7 @@ async def admin_edit(request: Request) -> Response:
         description=html.escape(post.description),
         tags=html.escape(", ".join(post.tags)),
         content_html=html.escape(post.content_html),
+        download_link=f'<a href="/admin/edit/{html.escape(slug)}/download"><button type="button" class="secondary" style="margin-top:8px;">Download current HTML</button></a>',
         created_at_input=html.escape(post.created_at),
         created_at_display=html.escape(post.created_at),
         updated_at=html.escape(post.updated_at),
@@ -281,7 +286,10 @@ async def admin_edit_post(request: Request) -> Response:
     tags_raw = (form.get("tags") or "").strip()
     tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
 
+    html_upload = form.get("content_html_file")
     content_html = str(form.get("content_html") or "")
+    if isinstance(html_upload, UploadFile) and html_upload.filename:
+        content_html = await _read_upload_text(html_upload)
     description = (form.get("description") or "").strip()
     if not description:
         description = strip_tags_keep_text(content_html).strip()[:160]
@@ -310,6 +318,23 @@ async def admin_edit_post(request: Request) -> Response:
         return PlainTextResponse("Not found", status_code=404)
 
     return RedirectResponse(url=f"/admin/edit/{new_slug}?saved=1", status_code=303)
+
+
+async def admin_download_post_html(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    slug = request.path_params["slug"]
+    post = get_post_by_slug(slug)
+    if not post:
+        return PlainTextResponse("Not found", status_code=404)
+
+    return Response(
+        post.content_html or "",
+        media_type="text/html; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{slug}.html"'},
+    )
 
 
 async def admin_portfolio_list(request: Request) -> Response:
@@ -411,6 +436,7 @@ async def admin_portfolio_new(request: Request) -> Response:
         seo_description="",
         seo_keywords="",
         seo_slug="",
+        download_link="",
         created_at_display="(not saved yet)",
         updated_at="(not saved yet)",
     )
@@ -489,6 +515,7 @@ async def admin_portfolio_edit(request: Request) -> Response:
         seo_description=html.escape(material.seo_description or ""),
         seo_keywords=html.escape(material.seo_keywords or ""),
         seo_slug=html.escape(material.seo_slug or material.slug),
+        download_link=f'<a href="/admin/portfolio/{html.escape(slug)}/download"><button type="button" class="secondary" style="margin-top:8px;">Download current HTML</button></a>',
         created_at_display=html.escape(material.created_at),
         updated_at=html.escape(material.updated_at),
     )
@@ -536,6 +563,23 @@ async def admin_portfolio_edit_post(request: Request) -> Response:
         return PlainTextResponse("Not found", status_code=404)
     logger.info("Portfolio material updated", extra={"slug": updated.slug})
     return RedirectResponse(url=f"/admin/portfolio/{updated.slug}?saved=1", status_code=303)
+
+
+async def admin_download_portfolio_html(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    slug = request.path_params["slug"]
+    material = get_portfolio_by_slug(slug)
+    if not material:
+        return PlainTextResponse("Not found", status_code=404)
+
+    return Response(
+        material.content_html or "",
+        media_type="text/html; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{slug}.html"'},
+    )
 
 
 async def admin_portfolio_delete(request: Request) -> Response:
@@ -598,6 +642,16 @@ def _parse_iso_datetime(value: str | None, fallback: str) -> str:
     return parsed.isoformat()
 
 
+async def _read_upload_text(upload: UploadFile) -> str:
+    content = await upload.read()
+    if isinstance(content, str):
+        return content
+    try:
+        return content.decode("utf-8")
+    except Exception:
+        return content.decode("utf-8", errors="replace")
+
+
 async def _maybe_save_upload(upload: UploadFile | None, slug: str, *, prefix: str) -> str | None:
     if not upload or not upload.filename:
         return None
@@ -640,6 +694,11 @@ async def _portfolio_payload_from_request(request: Request, existing: PortfolioM
     description = str(raw.get("description") or (existing.description if existing else "")).strip()
     title = str(raw.get("title") or (existing.title if existing else "")).strip()
     content_html = str(raw.get("content_html") or (existing.content_html if existing else "")).strip()
+
+    html_upload = uploads.get("content_html_file")
+    if html_upload and html_upload.filename:
+        content_html = await _read_upload_text(html_upload)
+
     if not description:
         description = strip_tags_keep_text(content_html).strip()[:300]
 
@@ -1609,11 +1668,13 @@ __all__ = [
     "admin_new_post",
     "admin_edit",
     "admin_edit_post",
+    "admin_download_post_html",
     "admin_portfolio_list",
     "admin_portfolio_new",
     "admin_portfolio_new_post",
     "admin_portfolio_edit",
     "admin_portfolio_edit_post",
+    "admin_download_portfolio_html",
     "admin_portfolio_delete",
     "admin_delete",
     "view_post",

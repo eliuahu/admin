@@ -3,8 +3,9 @@ from __future__ import annotations
 import html
 import logging
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from starlette.datastructures import FormData, UploadFile
 from starlette.requests import Request
@@ -17,6 +18,7 @@ from .config import (
     JWT_EXPIRES_SECONDS,
     MAX_FEEDBACK_FILE_SIZE,
     MAX_PAGE_SIZE,
+    UPLOAD_DIR,
 )
 from .models import PortfolioMaterial, Post
 from .repository import (
@@ -41,6 +43,11 @@ from .templates import (
     ADMIN_LIST_ROW,
     ADMIN_LOGIN_BODY,
     BASE_HTML,
+    ADMIN_UPLOADS_BODY_GALLERY,
+    ADMIN_UPLOADS_BODY_UPLOAD,
+    ADMIN_UPLOADS_GALLERY_CARD,
+    ADMIN_UPLOADS_ROW,
+    ADMIN_UPLOADS_TABS,
     PORTFOLIO_EDIT_BODY,
     PORTFOLIO_LIST_BODY,
     PORTFOLIO_LIST_ROW,
@@ -50,6 +57,7 @@ from .templates import (
 from .utils import (
     is_session_valid,
     create_jwt,
+    client_upload_path,
     ensure_list_of_strings,
     make_session_cookie,
     parse_int,
@@ -64,6 +72,8 @@ from .telegram import TelegramError, send_telegram_document, send_telegram_messa
 
 
 logger = logging.getLogger(__name__)
+
+ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
 
 
 def _safe_next(next_path: str) -> str:
@@ -160,6 +170,73 @@ async def admin_list(request: Request) -> Response:
         next_qs=qs(min(page_count, page + 1)),
     )
     return HTMLResponse(BASE_HTML.format(title="Admin", head_extra="", body=body))
+
+
+async def admin_uploads(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    tab = (request.query_params.get("tab") or "upload").strip().lower()
+    tab = "gallery" if tab == "gallery" else "upload"
+    flash_text = (request.query_params.get("flash") or "").strip()
+    flash = f'<div class="flash">{html.escape(flash_text)}</div>' if flash_text else ""
+
+    uploads, _ = _paged_uploads(page=1, page_size=200)
+    rows = ""
+    cards = ""
+    for upload in uploads:
+        escaped_url = html.escape(upload["url"])
+        escaped_name = html.escape(upload["name"])
+        escaped_size = html.escape(upload["size"])
+        escaped_updated = html.escape(upload["updated_at"])
+
+        rows += ADMIN_UPLOADS_ROW.format(
+            filename=escaped_name,
+            size=escaped_size,
+            url=escaped_url,
+            updated_at=escaped_updated,
+        )
+        cards += ADMIN_UPLOADS_GALLERY_CARD.format(
+            filename=escaped_name,
+            size=escaped_size,
+            url=escaped_url,
+            updated_at=escaped_updated,
+        )
+
+    rows = rows or "<tr><td colspan='3' class='muted'>No uploads yet.</td></tr>"
+    tabs = ADMIN_UPLOADS_TABS.format(
+        upload_active="active" if tab == "upload" else "",
+        gallery_active="active" if tab == "gallery" else "",
+    )
+
+    if tab == "gallery":
+        body = ADMIN_UPLOADS_BODY_GALLERY.format(
+            tabs=tabs,
+            flash=flash,
+            maybe_empty="<div class='muted'>No uploads yet.</div>" if not cards else "",
+            items=cards,
+        )
+    else:
+        body = ADMIN_UPLOADS_BODY_UPLOAD.format(tabs=tabs, flash=flash, rows=rows)
+    return HTMLResponse(BASE_HTML.format(title="Uploads", head_extra="", body=body))
+
+
+async def admin_uploads_post(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    form: FormData = await request.form()
+    upload = form.get("upload")
+    prefix = (form.get("prefix") or "").strip()
+
+    saved, error = await _handle_upload(upload, prefix=prefix or None)
+    if error:
+        return HTMLResponse(error, status_code=400)
+
+    flash = quote(f"Uploaded {saved['name']}. URL: {saved['url']}")
+    return RedirectResponse(f"/admin/uploads?flash={flash}", status_code=303)
 
 
 async def admin_new(request: Request) -> Response:
@@ -653,6 +730,115 @@ async def _read_upload_text(upload: UploadFile) -> str:
         return content.decode("utf-8", errors="replace")
 
 
+def _format_size(num_bytes: int) -> str:
+    units = ["B", "KB", "MB", "GB"]
+    size = float(num_bytes)
+    for unit in units:
+        if size < 1024 or unit == units[-1]:
+            return f"{size:.1f} {unit}" if unit != "B" else f"{int(size)} B"
+        size /= 1024
+    return f"{num_bytes} B"
+
+
+def _is_allowed_image(upload: UploadFile | None) -> bool:
+    if not upload or not upload.filename:
+        return False
+    ext = Path(upload.filename).suffix.lower()
+    if ext in ALLOWED_IMAGE_EXTENSIONS:
+        return True
+    content_type = (upload.content_type or "").lower()
+    return content_type.startswith("image/")
+
+
+async def _handle_upload(upload: UploadFile | None, *, prefix: str | None = None) -> tuple[dict[str, Any] | None, str | None]:
+    if not isinstance(upload, UploadFile) or not upload.filename:
+        return None, "Please select a file to upload."
+
+    if not _is_allowed_image(upload):
+        return None, "Only image uploads are allowed (.png, .jpg, .gif, .webp, .svg)."
+
+    content = await upload.read()
+    if not content:
+        return None, "Uploaded file is empty."
+
+    if len(content) > MAX_FEEDBACK_FILE_SIZE:
+        return None, "File is too large. Please upload files under 30 MB."
+
+    saved_url = save_upload_content(upload.filename, content, prefix=prefix or None)
+    path = UPLOAD_DIR / Path(urlparse(saved_url).path).name
+    try:
+        stat = path.stat()
+        updated_at = datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat()
+        size_bytes = stat.st_size
+    except Exception:
+        updated_at = datetime.now(timezone.utc).isoformat()
+        size_bytes = len(content)
+
+    upload_dict = {
+        "name": path.name,
+        "url": saved_url,
+        "size": _format_size(size_bytes),
+        "size_bytes": size_bytes,
+        "updated_at": updated_at,
+    }
+    return upload_dict, None
+
+
+def _recent_uploads(limit: int = 200) -> list[dict[str, Any]]:
+    uploads: list[dict[str, Any]] = []
+    files = _sorted_upload_paths()
+    base_url = resolve_public_base()
+    for path in files[:limit]:
+        meta = _upload_dict_from_path(path, base_url=base_url)
+        if meta:
+            uploads.append(meta)
+
+    return uploads
+
+
+def _upload_dict_from_path(path: Path, *, base_url: str | None = None) -> dict[str, Any] | None:
+    try:
+        stat = path.stat()
+        updated = datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat()
+    except Exception:
+        return None
+
+    return {
+        "name": path.name,
+        "url": client_upload_path(str(path), base_url=base_url) or f"/{UPLOAD_DIR.name}/{path.name}",
+        "size": _format_size(stat.st_size),
+        "size_bytes": stat.st_size,
+        "updated_at": updated,
+    }
+
+
+def _sorted_upload_paths() -> list[Path]:
+    try:
+        files = sorted(
+            (p for p in UPLOAD_DIR.iterdir() if p.is_file()),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+    except Exception:
+        return []
+    return files
+
+
+def _paged_uploads(page: int, page_size: int) -> tuple[list[dict[str, Any]], int]:
+    files = _sorted_upload_paths()
+    total = len(files)
+    start = max(0, (page - 1) * page_size)
+    end = start + page_size
+
+    base_url = resolve_public_base()
+    items: list[dict[str, Any]] = []
+    for path in files[start:end]:
+        meta = _upload_dict_from_path(path, base_url=base_url)
+        if meta:
+            items.append(meta)
+    return items, total
+
+
 async def _maybe_save_upload(upload: UploadFile | None, slug: str, *, prefix: str) -> str | None:
     if not upload or not upload.filename:
         return None
@@ -1018,6 +1204,27 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                         "seo_image_alt": {"type": "string"},
                     },
                 },
+                "UploadItem": {
+                    "type": "object",
+                    "required": ["name", "url", "size", "size_bytes", "updated_at"],
+                    "properties": {
+                        "name": {"type": "string"},
+                        "url": {"type": "string"},
+                        "size": {"type": "string"},
+                        "size_bytes": {"type": "integer"},
+                        "updated_at": {"type": "string", "format": "date-time"},
+                    },
+                },
+                "UploadListResponse": {
+                    "type": "object",
+                    "required": ["page", "page_size", "total", "items"],
+                    "properties": {
+                        "page": {"type": "integer"},
+                        "page_size": {"type": "integer"},
+                        "total": {"type": "integer"},
+                        "items": {"type": "array", "items": {"$ref": "#/components/schemas/UploadItem"}},
+                    },
+                },
                 "AuthTokenResponse": {
                     "type": "object",
                     "properties": {
@@ -1029,6 +1236,51 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
             },
         },
         "paths": {
+            "/api/uploads": {
+                "get": {
+                    "summary": "List uploaded images",
+                    "security": [{"bearerAuth": []}, {"basicAuth": []}],
+                    "parameters": [
+                        {"name": "page", "in": "query", "schema": {"type": "integer", "default": 1}},
+                        {
+                            "name": "page_size",
+                            "in": "query",
+                            "schema": {"type": "integer", "default": DEFAULT_PAGE_SIZE, "maximum": MAX_PAGE_SIZE},
+                        },
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UploadListResponse"}}},
+                        },
+                        "401": {"description": "Unauthorized"},
+                    },
+                },
+                "post": {
+                    "summary": "Upload an image",
+                    "description": "Accepts multipart/form-data with an image file and optional prefix field.",
+                    "security": [{"bearerAuth": []}, {"basicAuth": []}],
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "multipart/form-data": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "upload": {"type": "string", "format": "binary"},
+                                        "prefix": {"type": "string"},
+                                    },
+                                }
+                            }
+                        },
+                    },
+                    "responses": {
+                        "201": {"description": "Created", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UploadItem"}}}},
+                        "400": {"description": "Bad Request"},
+                        "401": {"description": "Unauthorized"},
+                    },
+                },
+            },
             "/api/search": {
                 "get": {
                     "summary": "Search posts",
@@ -1357,6 +1609,43 @@ def serve_openapi(request: Request) -> Response:
 
 def swagger_ui(request: Request) -> Response:
     return HTMLResponse(swagger_ui_html(request))
+
+
+async def api_list_uploads(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    page = parse_int(request.query_params.get("page"), 1, 1, 10_000)
+    page_size = parse_int(request.query_params.get("page_size"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE)
+
+    items, total = _paged_uploads(page, page_size)
+    body = {"page": page, "page_size": page_size, "total": total, "items": items}
+    return JSONResponse(body)
+
+
+async def api_create_upload(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    if "multipart/form-data" not in (request.headers.get("content-type") or "").lower():
+        return JSONResponse({"error": "multipart_required"}, status_code=400)
+
+    form = await request.form()
+    prefix = str(form.get("prefix") or form.get("label") or "").strip() or None
+
+    upload: UploadFile | None = None
+    for value in form.values():
+        if isinstance(value, UploadFile) and value.filename:
+            upload = value
+            break
+
+    saved, error = await _handle_upload(upload, prefix=prefix)
+    if error or not saved:
+        return JSONResponse({"error": error or "upload_failed"}, status_code=400)
+
+    return JSONResponse(saved, status_code=201)
 
 
 async def api_list_posts(request: Request) -> Response:
@@ -1689,6 +1978,8 @@ __all__ = [
     "serve_openapi",
     "swagger_ui",
     "api_feedback",
+    "api_list_uploads",
+    "api_create_upload",
     "api_list_posts",
     "api_get_post",
     "api_create_post",

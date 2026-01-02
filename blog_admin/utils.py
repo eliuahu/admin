@@ -24,6 +24,7 @@ from .config import (
     JWT_EXPIRES_SECONDS,
     JWT_SECRET,
     MAX_PAGE_SIZE,
+    PUBLIC_BASE_URL,
     UPLOAD_DIR,
 )
 
@@ -202,12 +203,16 @@ def save_upload_content(filename: str, content: bytes, *, prefix: Optional[str] 
 
     # Return a path that can be used by the client instead of the server's
     # absolute filesystem path.
-    return f"/{UPLOAD_DIR.name}/{unique_name}"
+    client_path = f"/{UPLOAD_DIR.name}/{unique_name}"
+    return f"{PUBLIC_BASE_URL}{client_path}" if PUBLIC_BASE_URL else client_path
 
 
 def client_upload_path(path: Optional[str]) -> Optional[str]:
     if not path:
         return None
+
+    if isinstance(path, str) and path.lower().startswith(("http://", "https://")):
+        return path
 
     try:
         resolved_upload_dir = str(UPLOAD_DIR.resolve())
@@ -220,10 +225,9 @@ def client_upload_path(path: Optional[str]) -> Optional[str]:
     except Exception:
         return path
 
-    if resolved_path.startswith(resolved_upload_dir):
-        return f"/{UPLOAD_DIR.name}/{Path(path).name}"
+    client_path = f"/{UPLOAD_DIR.name}/{Path(path).name}" if resolved_path.startswith(resolved_upload_dir) else path
 
-    return path
+    return f"{PUBLIC_BASE_URL}{client_path}" if PUBLIC_BASE_URL else client_path
 
 
 def ensure_list_of_strings(value: Any) -> List[str]:
@@ -270,4 +274,5 @@ __all__ = [
     "ADMIN_USER",
     "ADMIN_PASS",
     "MAX_PAGE_SIZE",
+    "PUBLIC_BASE_URL",
 ]

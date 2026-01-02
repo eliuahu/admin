@@ -31,6 +31,18 @@ BASE_HTML = """<!doctype html>
     .auth-card {{ max-width: 420px; margin: 40px auto; padding: 24px; }}
     .auth-card h1 {{ margin: 0 0 10px; }}
     .auth-muted {{ color:#666; font-size: 13px; margin-bottom: 16px; }}
+    .tabs {{ display:flex; gap:8px; padding: 10px; align-items:center; }}
+    .tab {{ padding: 8px 12px; border-radius: 10px; background:#f0f0f5; color:#111; text-decoration:none; font-weight:600; }}
+    .tab.active {{ background:#111; color:#fff; }}
+    .gallery {{ display:grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap:12px; }}
+    .upload-card {{ background:#fff; border:1px solid #eee; border-radius: 12px; overflow:hidden; display:flex; flex-direction:column; box-shadow: 0 1px 6px rgba(0,0,0,.05); }}
+    .upload-img {{ background:#fafafa; padding:8px; text-align:center; }}
+    .upload-img img {{ max-width:100%; border-radius:10px; max-height:160px; object-fit:contain; }}
+    .upload-meta {{ padding: 10px 12px 12px; display:flex; flex-direction:column; gap:8px; }}
+    .upload-name {{ font-weight:700; }}
+    .copy-row {{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; }}
+    .copy-row input {{ flex:1; min-width: 140px; }}
+    .secondary-link {{ color:#111; text-decoration:none; padding: 8px 10px; border-radius: 10px; background:#efefef; }}
   </style>
   {head_extra}
 </head>
@@ -41,6 +53,7 @@ BASE_HTML = """<!doctype html>
     <span class="muted" style="margin-left:10px;">Disk-backed • Starlette • Single file</span>
   </div>
   <div class="links">
+    <a href="/admin/uploads">Uploads</a>
     <a href="/admin/portfolio">Portfolio</a>
     <a href="/docs">API Docs</a>
     <a href="/admin/logout" style="margin-left:12px;">Logout</a>
@@ -201,6 +214,112 @@ ADMIN_EDIT_BODY = """
   setInterval(updatePreview, 700);
 </script>
   """
+
+ADMIN_UPLOADS_ROW = """
+<tr>
+  <td>
+    <div><strong>{filename}</strong></div>
+    <div class="muted">{size}</div>
+  </td>
+  <td>
+    <a href="{url}" target="_blank">{url}</a>
+  </td>
+  <td class="muted">{updated_at}</td>
+</tr>
+"""
+
+ADMIN_UPLOADS_GALLERY_CARD = """
+<div class="upload-card">
+  <div class="upload-img">
+    <img src="{url}" alt="{filename}" loading="lazy" />
+  </div>
+  <div class="upload-meta">
+    <div class="upload-name">{filename}</div>
+    <div class="muted">{size} • {updated_at}</div>
+    <div class="copy-row">
+      <input type="text" readonly value="{url}" />
+      <button type="button" class="secondary" onclick="copyUploadUrl('{url}')">Copy</button>
+      <a class="secondary-link" href="{url}" target="_blank">Open</a>
+    </div>
+  </div>
+</div>
+"""
+
+ADMIN_UPLOADS_TABS = """
+<div class="card tabs">
+  <a class="tab {upload_active}" href="/admin/uploads?tab=upload">Upload</a>
+  <a class="tab {gallery_active}" href="/admin/uploads?tab=gallery">Gallery view</a>
+</div>
+"""
+
+ADMIN_UPLOADS_BODY_UPLOAD = """
+{tabs}
+<div class="card">
+  <h2 style="margin:0 0 10px;">Upload an asset</h2>
+  {flash}
+  <form method="post" action="/admin/uploads" enctype="multipart/form-data">
+    <div class="row" style="align-items:flex-start;">
+      <div>
+        <label>Select image</label>
+        <input type="file" name="upload" accept="image/*" required />
+      </div>
+      <div>
+        <label>Optional label/prefix</label>
+        <input type="text" name="prefix" placeholder="hero-image" />
+        <div class="muted">Used when generating the stored filename.</div>
+      </div>
+    </div>
+    <div style="margin-top:12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <button type="submit">Upload</button>
+      <span class="muted">Uploaded files are served from the public uploads directory.</span>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <div class="topbar" style="margin-bottom:4px;">
+    <h2 style="margin:0;">Recent uploads</h2>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:36%">File</th>
+        <th>URL</th>
+        <th style="width:22%">Uploaded</th>
+      </tr>
+    </thead>
+    <tbody>
+      {rows}
+    </tbody>
+  </table>
+</div>
+"""
+
+ADMIN_UPLOADS_BODY_GALLERY = """
+{tabs}
+{flash}
+<div class="card">
+  <div class="topbar" style="margin-bottom:4px;">
+    <h2 style="margin:0;">Uploads gallery</h2>
+    <div class="muted">Click copy to grab the URL for article HTML.</div>
+  </div>
+  {maybe_empty}
+  <div class="gallery">
+    {items}
+  </div>
+</div>
+
+<script>
+  async function copyUploadUrl(url) {
+    try {
+      await navigator.clipboard.writeText(url);
+      alert('URL copied: ' + url);
+    } catch (err) {
+      alert('Copy failed: ' + err);
+    }
+  }
+</script>
+"""
 
 PORTFOLIO_LIST_ROW = """
 <tr>
@@ -404,6 +523,11 @@ __all__ = [
     "ADMIN_LIST_BODY",
     "ADMIN_LIST_ROW",
     "ADMIN_EDIT_BODY",
+    "ADMIN_UPLOADS_BODY_UPLOAD",
+    "ADMIN_UPLOADS_BODY_GALLERY",
+    "ADMIN_UPLOADS_ROW",
+    "ADMIN_UPLOADS_GALLERY_CARD",
+    "ADMIN_UPLOADS_TABS",
     "POST_VIEW_BODY",
     "TINYMCE_HEAD",
 ]

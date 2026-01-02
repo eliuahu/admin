@@ -17,6 +17,7 @@ from .config import (
     JWT_EXPIRES_SECONDS,
     MAX_FEEDBACK_FILE_SIZE,
     MAX_PAGE_SIZE,
+    UPLOAD_DIR,
 )
 from .models import PortfolioMaterial, Post
 from .repository import (
@@ -41,6 +42,11 @@ from .templates import (
     ADMIN_LIST_ROW,
     ADMIN_LOGIN_BODY,
     BASE_HTML,
+    ADMIN_UPLOADS_BODY_GALLERY,
+    ADMIN_UPLOADS_BODY_UPLOAD,
+    ADMIN_UPLOADS_GALLERY_CARD,
+    ADMIN_UPLOADS_ROW,
+    ADMIN_UPLOADS_TABS,
     PORTFOLIO_EDIT_BODY,
     PORTFOLIO_LIST_BODY,
     PORTFOLIO_LIST_ROW,
@@ -50,6 +56,7 @@ from .templates import (
 from .utils import (
     is_session_valid,
     create_jwt,
+    client_upload_path,
     ensure_list_of_strings,
     make_session_cookie,
     parse_int,
@@ -160,6 +167,76 @@ async def admin_list(request: Request) -> Response:
         next_qs=qs(min(page_count, page + 1)),
     )
     return HTMLResponse(BASE_HTML.format(title="Admin", head_extra="", body=body))
+
+
+async def admin_uploads(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    tab = (request.query_params.get("tab") or "upload").strip().lower()
+    tab = "gallery" if tab == "gallery" else "upload"
+    flash_text = (request.query_params.get("flash") or "").strip()
+    flash = f'<div class="flash">{html.escape(flash_text)}</div>' if flash_text else ""
+
+    rows = ""
+    cards = ""
+    for upload in _recent_uploads():
+        escaped_url = html.escape(upload["url"])
+        escaped_name = html.escape(upload["name"])
+        escaped_size = html.escape(upload["size"])
+        escaped_updated = html.escape(upload["updated_at"])
+
+        rows += ADMIN_UPLOADS_ROW.format(
+            filename=escaped_name,
+            size=escaped_size,
+            url=escaped_url,
+            updated_at=escaped_updated,
+        )
+        cards += ADMIN_UPLOADS_GALLERY_CARD.format(
+            filename=escaped_name,
+            size=escaped_size,
+            url=escaped_url,
+            updated_at=escaped_updated,
+        )
+
+    rows = rows or "<tr><td colspan='3' class='muted'>No uploads yet.</td></tr>"
+    tabs = ADMIN_UPLOADS_TABS.format(
+        upload_active="active" if tab == "upload" else "",
+        gallery_active="active" if tab == "gallery" else "",
+    )
+
+    if tab == "gallery":
+        body = ADMIN_UPLOADS_BODY_GALLERY.format(
+            tabs=tabs,
+            flash=flash,
+            maybe_empty="<div class='muted'>No uploads yet.</div>" if not cards else "",
+            items=cards,
+        )
+    else:
+        body = ADMIN_UPLOADS_BODY_UPLOAD.format(tabs=tabs, flash=flash, rows=rows)
+    return HTMLResponse(BASE_HTML.format(title="Uploads", head_extra="", body=body))
+
+
+async def admin_uploads_post(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    form: FormData = await request.form()
+    upload = form.get("upload")
+    prefix = (form.get("prefix") or "").strip()
+
+    if not isinstance(upload, UploadFile) or not upload.filename:
+        return HTMLResponse("Please select a file to upload.", status_code=400)
+
+    content = await upload.read()
+    if not content:
+        return HTMLResponse("Uploaded file is empty.", status_code=400)
+
+    saved_url = save_upload_content(upload.filename, content, prefix=prefix or None)
+    flash = quote(f"Uploaded {upload.filename}. URL: {saved_url}")
+    return RedirectResponse(f"/admin/uploads?flash={flash}", status_code=303)
 
 
 async def admin_new(request: Request) -> Response:
@@ -651,6 +728,47 @@ async def _read_upload_text(upload: UploadFile) -> str:
         return content.decode("utf-8")
     except Exception:
         return content.decode("utf-8", errors="replace")
+
+
+def _format_size(num_bytes: int) -> str:
+    units = ["B", "KB", "MB", "GB"]
+    size = float(num_bytes)
+    for unit in units:
+        if size < 1024 or unit == units[-1]:
+            return f"{size:.1f} {unit}" if unit != "B" else f"{int(size)} B"
+        size /= 1024
+    return f"{num_bytes} B"
+
+
+def _recent_uploads(limit: int = 200) -> list[dict[str, str]]:
+    uploads: list[dict[str, str]] = []
+    try:
+        files = sorted(
+            (p for p in UPLOAD_DIR.iterdir() if p.is_file()),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+    except Exception:
+        return uploads
+
+    base_url = resolve_public_base()
+    for path in files[:limit]:
+        try:
+            stat = path.stat()
+            updated = datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat()
+        except Exception:
+            continue
+
+        uploads.append(
+            {
+                "name": path.name,
+                "url": client_upload_path(str(path), base_url=base_url) or f"/{UPLOAD_DIR.name}/{path.name}",
+                "size": _format_size(stat.st_size),
+                "updated_at": updated,
+            }
+        )
+
+    return uploads
 
 
 async def _maybe_save_upload(upload: UploadFile | None, slug: str, *, prefix: str) -> str | None:

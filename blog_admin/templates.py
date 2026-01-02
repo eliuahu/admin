@@ -41,6 +41,7 @@ BASE_HTML = """<!doctype html>
     <span class="muted" style="margin-left:10px;">Disk-backed • Starlette • Single file</span>
   </div>
   <div class="links">
+    <a href="/admin/uploads">Uploads</a>
     <a href="/admin/portfolio">Portfolio</a>
     <a href="/docs">API Docs</a>
     <a href="/admin/logout" style="margin-left:12px;">Logout</a>
@@ -201,6 +202,61 @@ ADMIN_EDIT_BODY = """
   setInterval(updatePreview, 700);
 </script>
   """
+
+ADMIN_UPLOADS_ROW = """
+<tr>
+  <td>
+    <div><strong>{filename}</strong></div>
+    <div class="muted">{size}</div>
+  </td>
+  <td>
+    <a href="{url}" target="_blank">{url}</a>
+  </td>
+  <td class="muted">{updated_at}</td>
+</tr>
+"""
+
+ADMIN_UPLOADS_BODY = """
+<div class="card">
+  <h2 style="margin:0 0 10px;">Upload an asset</h2>
+  {flash}
+  <form method="post" action="/admin/uploads" enctype="multipart/form-data">
+    <div class="row" style="align-items:flex-start;">
+      <div>
+        <label>Select image</label>
+        <input type="file" name="upload" accept="image/*" required />
+      </div>
+      <div>
+        <label>Optional label/prefix</label>
+        <input type="text" name="prefix" placeholder="hero-image" />
+        <div class="muted">Used when generating the stored filename.</div>
+      </div>
+    </div>
+    <div style="margin-top:12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <button type="submit">Upload</button>
+      <span class="muted">Uploaded files are served from the public uploads directory.</span>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <div class="topbar" style="margin-bottom:4px;">
+    <h2 style="margin:0;">Recent uploads</h2>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:36%">File</th>
+        <th>URL</th>
+        <th style="width:22%">Uploaded</th>
+      </tr>
+    </thead>
+    <tbody>
+      {rows}
+    </tbody>
+  </table>
+</div>
+"""
 
 PORTFOLIO_LIST_ROW = """
 <tr>

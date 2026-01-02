@@ -6,12 +6,18 @@ from pathlib import Path
 DATA_DIR = Path(os.environ.get("BLOG_DATA_DIR", "./posts")).resolve()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
+UPLOAD_DIR = Path(os.environ.get("BLOG_UPLOAD_DIR", DATA_DIR / "uploads")).resolve()
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
 ADMIN_USER = os.environ.get("BLOG_ADMIN_USER", "admin")
 ADMIN_PASS = os.environ.get("BLOG_ADMIN_PASS", "admin")
 
 MAX_PAGE_SIZE = 100
 DEFAULT_PAGE_SIZE = 10
 DEFAULT_PORT = 8001
+
+JWT_SECRET = os.environ.get("BLOG_JWT_SECRET", "change-me")
+JWT_EXPIRES_SECONDS = int(os.environ.get("BLOG_JWT_EXPIRES", 60 * 60))
 
 CORS_ALLOWED_ORIGINS = [
     origin.strip()

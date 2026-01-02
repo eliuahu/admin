@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 from urllib.parse import quote
@@ -13,17 +14,26 @@ from .config import (
     ADMIN_PASS,
     ADMIN_USER,
     DEFAULT_PAGE_SIZE,
+    JWT_EXPIRES_SECONDS,
     MAX_FEEDBACK_FILE_SIZE,
     MAX_PAGE_SIZE,
 )
-from .models import Post
+from .models import PortfolioMaterial, Post
 from .repository import (
     create_post,
+    create_portfolio_material,
     delete_post,
+    delete_portfolio_material,
     ensure_unique_slug,
+    ensure_unique_portfolio_seo_slug,
+    ensure_unique_portfolio_slug,
     get_post_by_slug,
+    get_portfolio_by_slug,
     list_posts,
+    list_portfolio_materials,
+    list_portfolio_taxonomy,
     update_post,
+    update_portfolio_material,
 )
 from .templates import (
     ADMIN_EDIT_BODY,
@@ -31,19 +41,28 @@ from .templates import (
     ADMIN_LIST_ROW,
     ADMIN_LOGIN_BODY,
     BASE_HTML,
+    PORTFOLIO_EDIT_BODY,
+    PORTFOLIO_LIST_BODY,
+    PORTFOLIO_LIST_ROW,
     POST_VIEW_BODY,
     TINYMCE_HEAD,
 )
 from .utils import (
     is_session_valid,
+    create_jwt,
+    ensure_list_of_strings,
     make_session_cookie,
     parse_int,
     require_admin,
+    save_upload_content,
     slugify,
     strip_tags_keep_text,
     utc_now_iso,
 )
 from .telegram import TelegramError, send_telegram_document, send_telegram_message
+
+
+logger = logging.getLogger(__name__)
 
 
 def _safe_next(next_path: str) -> str:
@@ -293,6 +312,243 @@ async def admin_edit_post(request: Request) -> Response:
     return RedirectResponse(url=f"/admin/edit/{new_slug}?saved=1", status_code=303)
 
 
+async def admin_portfolio_list(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    page = parse_int(request.query_params.get("page"), 1, 1, 10_000)
+    page_size = parse_int(
+        request.query_params.get("page_size"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE
+    )
+    status = (request.query_params.get("status") or "").strip().lower()
+    industry = (request.query_params.get("industry") or "").strip()
+    technology = (request.query_params.get("technology") or "").strip()
+    solution = (request.query_params.get("solution") or "").strip()
+    service = (request.query_params.get("service") or "").strip()
+
+    items, total = list_portfolio_materials(
+        page,
+        page_size,
+        status=status or None,
+        industry=industry or None,
+        technology=technology or None,
+        solution=solution or None,
+        service=service or None,
+    )
+    page_count = max(1, (total + page_size - 1) // page_size)
+
+    rows = ""
+    for m in items:
+        industries = ", ".join(m.industries or []) or "(not set)"
+        rows += PORTFOLIO_LIST_ROW.format(
+            title=html.escape(m.title),
+            industries=html.escape(industries),
+            status=html.escape(m.status),
+            publish_date=html.escape(m.publish_date),
+            slug=html.escape(m.slug),
+        )
+
+    def qs(new_page: int) -> str:
+        qp: List[str] = []
+        if status:
+            qp.append(f"status={html.escape(status)}")
+        if industry:
+            qp.append(f"industry={html.escape(industry)}")
+        if technology:
+            qp.append(f"technology={html.escape(technology)}")
+        if solution:
+            qp.append(f"solution={html.escape(solution)}")
+        if service:
+            qp.append(f"service={html.escape(service)}")
+        qp.append(f"page={new_page}")
+        qp.append(f"page_size={page_size}")
+        return "&".join(qp)
+
+    body = PORTFOLIO_LIST_BODY.format(
+        industry=html.escape(industry),
+        technology=html.escape(technology),
+        solution=html.escape(solution),
+        service=html.escape(service),
+        status_active="selected" if status == "active" else "",
+        status_inactive="selected" if status == "inactive" else "",
+        rows=rows
+        or "<tr><td colspan='5' class='muted'>No portfolio materials yet.</td></tr>",
+        page=page,
+        page_count=page_count,
+        total=total,
+        prev_qs=qs(max(1, page - 1)),
+        next_qs=qs(min(page_count, page + 1)),
+    )
+    return HTMLResponse(BASE_HTML.format(title="Portfolio", head_extra="", body=body))
+
+
+async def admin_portfolio_new(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    now = utc_now_iso()
+    body = PORTFOLIO_EDIT_BODY.format(
+        flash="",
+        action="/admin/portfolio/new",
+        title="",
+        slug="",
+        description="",
+        status_active="selected",
+        status_inactive="",
+        publish_date=html.escape(now),
+        content_html="",
+        industries="",
+        technologies="",
+        solutions="",
+        services="",
+        image_current="(none)",
+        image_alt="",
+        seo_image_current="(none)",
+        seo_image_alt="",
+        seo_title="",
+        seo_description="",
+        seo_keywords="",
+        seo_slug="",
+        created_at_display="(not saved yet)",
+        updated_at="(not saved yet)",
+    )
+    return HTMLResponse(BASE_HTML.format(title="New portfolio item", head_extra=TINYMCE_HEAD, body=body))
+
+
+async def admin_portfolio_new_post(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    payload = await _portfolio_payload_from_request(request)
+    if not payload.get("title"):
+        return PlainTextResponse("Title is required", status_code=400)
+
+    slug = ensure_unique_portfolio_slug(payload.get("slug") or payload.get("seo_slug") or payload["title"])
+    seo_slug = ensure_unique_portfolio_seo_slug(payload.get("seo_slug") or slug)
+
+    material = create_portfolio_material(
+        slug=slug,
+        title=payload["title"],
+        description=payload["description"],
+        content_html=payload["content_html"],
+        image_path=payload.get("image_path"),
+        image_alt=payload.get("image_alt"),
+        publish_date=payload["publish_date"],
+        status=payload["status"],
+        industries=payload["industries"],
+        technologies=payload["technologies"],
+        solutions=payload["solutions"],
+        services=payload["services"],
+        seo_title=payload.get("seo_title"),
+        seo_description=payload.get("seo_description"),
+        seo_keywords=payload.get("seo_keywords"),
+        seo_slug=seo_slug,
+        seo_image_path=payload.get("seo_image_path"),
+        seo_image_alt=payload.get("seo_image_alt"),
+    )
+    logger.info("Portfolio material created", extra={"slug": material.slug})
+    return RedirectResponse(url=f"/admin/portfolio/{slug}?saved=1", status_code=303)
+
+
+async def admin_portfolio_edit(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    slug = request.path_params["slug"]
+    material = get_portfolio_by_slug(slug)
+    if not material:
+        return PlainTextResponse("Not found", status_code=404)
+
+    flash = ""
+    if request.query_params.get("saved") == "1":
+        flash = '<div class="flash">Saved.</div>'
+
+    body = PORTFOLIO_EDIT_BODY.format(
+        flash=flash,
+        action=f"/admin/portfolio/{html.escape(slug)}",
+        title=html.escape(material.title),
+        slug=html.escape(material.slug),
+        description=html.escape(material.description),
+        status_active="selected" if material.status == "active" else "",
+        status_inactive="selected" if material.status != "active" else "",
+        publish_date=html.escape(material.publish_date),
+        content_html=html.escape(material.content_html),
+        industries=html.escape(", ".join(material.industries or [])),
+        technologies=html.escape(", ".join(material.technologies or [])),
+        solutions=html.escape(", ".join(material.solutions or [])),
+        services=html.escape(", ".join(material.services or [])),
+        image_current=html.escape(material.image_path or "(none)"),
+        image_alt=html.escape(material.image_alt or ""),
+        seo_image_current=html.escape(material.seo_image_path or "(none)"),
+        seo_image_alt=html.escape(material.seo_image_alt or ""),
+        seo_title=html.escape(material.seo_title or ""),
+        seo_description=html.escape(material.seo_description or ""),
+        seo_keywords=html.escape(material.seo_keywords or ""),
+        seo_slug=html.escape(material.seo_slug or material.slug),
+        created_at_display=html.escape(material.created_at),
+        updated_at=html.escape(material.updated_at),
+    )
+    return HTMLResponse(BASE_HTML.format(title=f"Edit {slug}", head_extra=TINYMCE_HEAD, body=body))
+
+
+async def admin_portfolio_edit_post(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    old_slug = request.path_params["slug"]
+    material = get_portfolio_by_slug(old_slug)
+    if not material:
+        return PlainTextResponse("Not found", status_code=404)
+
+    payload = await _portfolio_payload_from_request(request, existing=material)
+    new_slug = slugify(payload.get("slug") or material.slug)
+    if new_slug != old_slug:
+        new_slug = ensure_unique_portfolio_slug(new_slug, exclude_slug=old_slug)
+    seo_slug = ensure_unique_portfolio_seo_slug(payload.get("seo_slug") or new_slug, exclude_slug=material.seo_slug)
+
+    updated = update_portfolio_material(
+        old_slug,
+        new_slug=new_slug,
+        title=payload.get("title"),
+        description=payload.get("description"),
+        content_html=payload.get("content_html"),
+        image_path=payload.get("image_path"),
+        image_alt=payload.get("image_alt"),
+        publish_date=payload.get("publish_date"),
+        status=payload.get("status"),
+        industries=payload.get("industries"),
+        technologies=payload.get("technologies"),
+        solutions=payload.get("solutions"),
+        services=payload.get("services"),
+        seo_title=payload.get("seo_title"),
+        seo_description=payload.get("seo_description"),
+        seo_keywords=payload.get("seo_keywords"),
+        seo_slug=seo_slug,
+        seo_image_path=payload.get("seo_image_path"),
+        seo_image_alt=payload.get("seo_image_alt"),
+    )
+    if not updated:
+        return PlainTextResponse("Not found", status_code=404)
+    logger.info("Portfolio material updated", extra={"slug": updated.slug})
+    return RedirectResponse(url=f"/admin/portfolio/{updated.slug}?saved=1", status_code=303)
+
+
+async def admin_portfolio_delete(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    slug = request.path_params["slug"]
+    delete_portfolio_material(slug)
+    logger.info("Portfolio material deleted", extra={"slug": slug})
+    return RedirectResponse(url="/admin/portfolio", status_code=303)
+
+
 async def admin_delete(request: Request) -> Response:
     auth_resp = require_admin(request)
     if auth_resp:
@@ -328,6 +584,98 @@ def _parse_consent(value: Any) -> bool:
     if isinstance(value, bool):
         return value
     return _ensure_text(value).lower() in {"1", "true", "yes", "y", "да", "on"}
+
+
+def _parse_iso_datetime(value: str | None, fallback: str) -> str:
+    if not value:
+        return fallback
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return fallback
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.isoformat()
+
+
+async def _maybe_save_upload(upload: UploadFile | None, slug: str, *, prefix: str) -> str | None:
+    if not upload or not upload.filename:
+        return None
+    content = await upload.read()
+    if not content:
+        return None
+    return save_upload_content(upload.filename, content, prefix=f"{prefix}-{slug}")
+
+
+async def _portfolio_payload_from_request(request: Request, existing: PortfolioMaterial | None = None) -> Dict[str, Any]:
+    content_type = request.headers.get("content-type", "")
+    raw: Dict[str, Any] = {}
+    uploads: Dict[str, UploadFile] = {}
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        raw = {k: v for k, v in form.items() if not isinstance(v, UploadFile)}
+        uploads = {k: v for k, v in form.items() if isinstance(v, UploadFile)}
+    else:
+        try:
+            raw = await request.json()
+        except Exception:
+            raw = {}
+
+    base_slug = str(raw.get("slug") or raw.get("seo_slug") or raw.get("title") or (existing.slug if existing else "")).strip()
+    slug = slugify(base_slug) or (existing.slug if existing else "")
+    seo_slug = str(raw.get("seo_slug") or slug or "").strip()
+
+    industries = ensure_list_of_strings(raw.get("industry") or raw.get("industries"))
+    technologies = ensure_list_of_strings(raw.get("technology") or raw.get("technologies"))
+    solutions = ensure_list_of_strings(raw.get("solution") or raw.get("solutions"))
+    services = ensure_list_of_strings(raw.get("service") or raw.get("services"))
+
+    now_iso = utc_now_iso()
+    publish_date = _parse_iso_datetime(str(raw.get("publish_date") or "") or None, existing.publish_date if existing else now_iso)
+
+    status = str(raw.get("status") or existing.status if existing else "inactive").lower()
+    if status not in {"active", "inactive"}:
+        status = "inactive"
+
+    description = str(raw.get("description") or (existing.description if existing else "")).strip()
+    title = str(raw.get("title") or (existing.title if existing else "")).strip()
+    content_html = str(raw.get("content_html") or (existing.content_html if existing else "")).strip()
+    if not description:
+        description = strip_tags_keep_text(content_html).strip()[:300]
+
+    image_path: str | None = raw.get("image") or raw.get("image_path") or existing.image_path if existing else None
+    seo_image_path: str | None = raw.get("seo_image") or raw.get("seo_image_path") or existing.seo_image_path if existing else None
+
+    if uploads.get("image"):
+        saved = await _maybe_save_upload(uploads.get("image"), slug or seo_slug, prefix="portfolio-image")
+        if saved:
+            image_path = saved
+    if uploads.get("seo_image"):
+        saved_seo = await _maybe_save_upload(uploads.get("seo_image"), slug or seo_slug, prefix="portfolio-seo-image")
+        if saved_seo:
+            seo_image_path = saved_seo
+
+    return {
+        "slug": slug,
+        "seo_slug": seo_slug,
+        "title": title,
+        "description": description,
+        "content_html": content_html,
+        "image_path": image_path,
+        "image_alt": str(raw.get("image_alt") or existing.image_alt if existing else "").strip() or None,
+        "publish_date": publish_date,
+        "status": status,
+        "industries": industries,
+        "technologies": technologies,
+        "solutions": solutions,
+        "services": services,
+        "seo_title": str(raw.get("seo_title") or existing.seo_title if existing else "").strip() or None,
+        "seo_description": str(raw.get("seo_description") or existing.seo_description if existing else "").strip() or None,
+        "seo_keywords": str(raw.get("seo_keywords") or existing.seo_keywords if existing else "").strip() or None,
+        "seo_image_path": seo_image_path,
+        "seo_image_alt": str(raw.get("seo_image_alt") or existing.seo_image_alt if existing else "").strip() or None,
+        "created_at": existing.created_at if existing else now_iso,
+    }
 
 
 async def api_feedback(request: Request) -> Response:
@@ -425,7 +773,10 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
         "info": {"title": "Mini Blog API", "version": "1.0.0"},
         "servers": [{"url": base}],
         "components": {
-            "securitySchemes": {"basicAuth": {"type": "http", "scheme": "basic"}},
+            "securitySchemes": {
+                "basicAuth": {"type": "http", "scheme": "basic"},
+                "bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"},
+            },
             "schemas": {
                 "PostSummary": {
                     "type": "object",
@@ -500,6 +851,119 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                             "type": "boolean",
                             "description": "Согласие на обработку персональных данных",
                         },
+                    },
+                },
+                "PortfolioSummary": {
+                    "type": "object",
+                    "required": [
+                        "slug",
+                        "title",
+                        "description",
+                        "status",
+                        "publish_date",
+                        "industries",
+                        "technologies",
+                        "solutions",
+                        "services",
+                        "seo_slug",
+                    ],
+                    "properties": {
+                        "slug": {"type": "string"},
+                        "title": {"type": "string"},
+                        "description": {"type": "string"},
+                        "image": {"type": "string"},
+                        "status": {"type": "string", "enum": ["active", "inactive"]},
+                        "publish_date": {"type": "string", "format": "date-time"},
+                        "industries": {"type": "array", "items": {"type": "string"}},
+                        "technologies": {"type": "array", "items": {"type": "string"}},
+                        "solutions": {"type": "array", "items": {"type": "string"}},
+                        "services": {"type": "array", "items": {"type": "string"}},
+                        "seo_slug": {"type": "string"},
+                    },
+                },
+                "PortfolioMaterial": {
+                    "allOf": [
+                        {"$ref": "#/components/schemas/PortfolioSummary"},
+                        {
+                            "type": "object",
+                            "required": ["content_html"],
+                            "properties": {
+                                "content_html": {"type": "string"},
+                                "image_alt": {"type": "string"},
+                                "seo_title": {"type": "string"},
+                                "seo_description": {"type": "string"},
+                                "seo_keywords": {"type": "string"},
+                                "seo_image": {"type": "string"},
+                                "seo_image_alt": {"type": "string"},
+                                "created_at": {"type": "string"},
+                                "updated_at": {"type": "string"},
+                            },
+                        },
+                    ]
+                },
+                "PortfolioListResponse": {
+                    "type": "object",
+                    "required": ["page", "page_size", "total", "items"],
+                    "properties": {
+                        "page": {"type": "integer"},
+                        "page_size": {"type": "integer"},
+                        "total": {"type": "integer"},
+                        "items": {"type": "array", "items": {"$ref": "#/components/schemas/PortfolioSummary"}},
+                    },
+                },
+                "CreatePortfolioRequest": {
+                    "type": "object",
+                    "required": ["title", "content_html"],
+                    "properties": {
+                        "title": {"type": "string"},
+                        "description": {"type": "string"},
+                        "slug": {"type": "string"},
+                        "seo_slug": {"type": "string"},
+                        "content_html": {"type": "string"},
+                        "image": {"type": "string"},
+                        "image_alt": {"type": "string"},
+                        "publish_date": {"type": "string", "format": "date-time"},
+                        "status": {"type": "string", "enum": ["active", "inactive"]},
+                        "industries": {"type": "array", "items": {"type": "string"}},
+                        "technologies": {"type": "array", "items": {"type": "string"}},
+                        "solutions": {"type": "array", "items": {"type": "string"}},
+                        "services": {"type": "array", "items": {"type": "string"}},
+                        "seo_title": {"type": "string"},
+                        "seo_description": {"type": "string"},
+                        "seo_keywords": {"type": "string"},
+                        "seo_image": {"type": "string"},
+                        "seo_image_alt": {"type": "string"},
+                    },
+                },
+                "UpdatePortfolioRequest": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "description": {"type": "string"},
+                        "slug": {"type": "string"},
+                        "seo_slug": {"type": "string"},
+                        "content_html": {"type": "string"},
+                        "image": {"type": "string"},
+                        "image_alt": {"type": "string"},
+                        "publish_date": {"type": "string", "format": "date-time"},
+                        "status": {"type": "string", "enum": ["active", "inactive"]},
+                        "industries": {"type": "array", "items": {"type": "string"}},
+                        "technologies": {"type": "array", "items": {"type": "string"}},
+                        "solutions": {"type": "array", "items": {"type": "string"}},
+                        "services": {"type": "array", "items": {"type": "string"}},
+                        "seo_title": {"type": "string"},
+                        "seo_description": {"type": "string"},
+                        "seo_keywords": {"type": "string"},
+                        "seo_image": {"type": "string"},
+                        "seo_image_alt": {"type": "string"},
+                    },
+                },
+                "AuthTokenResponse": {
+                    "type": "object",
+                    "properties": {
+                        "token": {"type": "string"},
+                        "token_type": {"type": "string", "example": "bearer"},
+                        "expires_in": {"type": "integer"},
                     },
                 },
             },
@@ -645,7 +1109,7 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                 },
                 "post": {
                     "summary": "Create post",
-                    "security": [{"basicAuth": []}],
+                    "security": [{"bearerAuth": []}, {"basicAuth": []}],
                     "requestBody": {
                         "required": True,
                         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreatePostRequest"}}},
@@ -668,7 +1132,7 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                 },
                 "put": {
                     "summary": "Update post",
-                    "security": [{"basicAuth": []}],
+                    "security": [{"bearerAuth": []}, {"basicAuth": []}],
                     "parameters": [{"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}],
                     "requestBody": {
                         "required": True,
@@ -682,10 +1146,122 @@ def openapi_schema(request: Request) -> Dict[str, Any]:
                 },
                 "delete": {
                     "summary": "Delete post",
-                    "security": [{"basicAuth": []}],
+                    "security": [{"bearerAuth": []}, {"basicAuth": []}],
                     "parameters": [{"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}],
                     "responses": {"200": {"description": "OK"}, "401": {"description": "Unauthorized"}, "404": {"description": "Not Found"}},
                 },
+            },
+            "/api/auth/token": {
+                "post": {
+                    "summary": "Issue JWT for admin APIs",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "username": {"type": "string"},
+                                        "password": {"type": "string"},
+                                    },
+                                    "required": ["username", "password"],
+                                }
+                            }
+                        },
+                    },
+                    "responses": {
+                        "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AuthTokenResponse"}}}},
+                        "401": {"description": "Unauthorized"},
+                    },
+                }
+            },
+            "/api/portfolio-materials": {
+                "get": {
+                    "summary": "List portfolio materials",
+                    "parameters": [
+                        {"name": "page", "in": "query", "schema": {"type": "integer", "default": 1}},
+                        {"name": "page_size", "in": "query", "schema": {"type": "integer", "default": DEFAULT_PAGE_SIZE, "maximum": MAX_PAGE_SIZE}},
+                        {"name": "status", "in": "query", "schema": {"type": "string", "enum": ["active", "inactive"]}},
+                        {"name": "industry", "in": "query", "schema": {"type": "string"}},
+                        {"name": "technology", "in": "query", "schema": {"type": "string"}},
+                        {"name": "solution", "in": "query", "schema": {"type": "string"}},
+                        {"name": "service", "in": "query", "schema": {"type": "string"}},
+                    ],
+                    "responses": {
+                        "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PortfolioListResponse"}}}},
+                    },
+                },
+                "post": {
+                    "summary": "Create portfolio material",
+                    "security": [{"bearerAuth": []}],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreatePortfolioRequest"}}},
+                    },
+                    "responses": {
+                        "201": {"description": "Created", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PortfolioMaterial"}}}},
+                        "400": {"description": "Bad Request"},
+                        "401": {"description": "Unauthorized"},
+                    },
+                },
+            },
+            "/api/portfolio-materials/{slug}": {
+                "get": {
+                    "summary": "Get portfolio material by slug",
+                    "parameters": [{"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}],
+                    "responses": {
+                        "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PortfolioMaterial"}}}},
+                        "404": {"description": "Not Found"},
+                    },
+                },
+                "put": {
+                    "summary": "Update portfolio material",
+                    "security": [{"bearerAuth": []}],
+                    "parameters": [{"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UpdatePortfolioRequest"}}},
+                    },
+                    "responses": {
+                        "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PortfolioMaterial"}}}},
+                        "401": {"description": "Unauthorized"},
+                        "404": {"description": "Not Found"},
+                    },
+                },
+                "delete": {
+                    "summary": "Delete portfolio material",
+                    "security": [{"bearerAuth": []}],
+                    "parameters": [{"name": "slug", "in": "path", "required": True, "schema": {"type": "string"}}],
+                    "responses": {
+                        "200": {"description": "OK"},
+                        "401": {"description": "Unauthorized"},
+                        "404": {"description": "Not Found"},
+                    },
+                },
+            },
+            "/api/lists/industries": {
+                "get": {
+                    "summary": "List industries",
+                    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "string"}}}}}}}},
+                }
+            },
+            "/api/lists/technologies": {
+                "get": {
+                    "summary": "List technologies",
+                    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "string"}}}}}}}},
+                }
+            },
+            "/api/lists/solutions": {
+                "get": {
+                    "summary": "List solutions",
+                    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "string"}}}}}}}},
+                }
+            },
+            "/api/lists/services": {
+                "get": {
+                    "summary": "List services",
+                    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "string"}}}}}}}},
+                }
             },
         },
     }
@@ -860,12 +1436,185 @@ async def api_delete_post(request: Request) -> Response:
     return JSONResponse({"deleted": True})
 
 
+async def api_issue_token(request: Request) -> Response:
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+
+    username = str(data.get("username") or data.get("user") or "").strip()
+    password = str(data.get("password") or data.get("pass") or "").strip()
+
+    if username == ADMIN_USER and password == ADMIN_PASS:
+        token = create_jwt(username)
+        return JSONResponse({"token": token, "token_type": "bearer", "expires_in": JWT_EXPIRES_SECONDS})
+
+    return JSONResponse({"error": "unauthorized"}, status_code=401)
+
+
+async def api_list_portfolio_materials(request: Request) -> Response:
+    page = parse_int(request.query_params.get("page"), 1, 1, 10_000)
+    page_size = parse_int(
+        request.query_params.get("page_size"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE
+    )
+    status = (request.query_params.get("status") or "").strip().lower()
+    industry = (request.query_params.get("industry") or "").strip()
+    technology = (request.query_params.get("technology") or "").strip()
+    solution = (request.query_params.get("solution") or "").strip()
+    service = (request.query_params.get("service") or "").strip()
+
+    items, total = list_portfolio_materials(
+        page,
+        page_size,
+        status=status or None,
+        industry=industry or None,
+        technology=technology or None,
+        solution=solution or None,
+        service=service or None,
+    )
+
+    body = {
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "items": [m.to_summary() for m in items],
+    }
+    return JSONResponse(body)
+
+
+async def api_get_portfolio_material(request: Request) -> Response:
+    slug = request.path_params["slug"]
+    material = get_portfolio_by_slug(slug)
+    if not material:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    return JSONResponse(material.to_dict())
+
+
+async def api_create_portfolio_material(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    payload = await _portfolio_payload_from_request(request)
+    if not payload.get("title"):
+        return JSONResponse({"error": "title_required"}, status_code=400)
+
+    slug = ensure_unique_portfolio_slug(payload.get("slug") or payload.get("seo_slug") or payload["title"])
+    seo_slug = ensure_unique_portfolio_seo_slug(payload.get("seo_slug") or slug)
+
+    created = create_portfolio_material(
+        slug=slug,
+        title=payload["title"],
+        description=payload["description"],
+        content_html=payload["content_html"],
+        image_path=payload.get("image_path"),
+        image_alt=payload.get("image_alt"),
+        publish_date=payload["publish_date"],
+        status=payload["status"],
+        industries=payload["industries"],
+        technologies=payload["technologies"],
+        solutions=payload["solutions"],
+        services=payload["services"],
+        seo_title=payload.get("seo_title"),
+        seo_description=payload.get("seo_description"),
+        seo_keywords=payload.get("seo_keywords"),
+        seo_slug=seo_slug,
+        seo_image_path=payload.get("seo_image_path"),
+        seo_image_alt=payload.get("seo_image_alt"),
+    )
+    logger.info("Portfolio material created via API", extra={"slug": created.slug})
+    return JSONResponse(created.to_dict(), status_code=201)
+
+
+async def api_update_portfolio_material(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    slug = request.path_params["slug"]
+    material = get_portfolio_by_slug(slug)
+    if not material:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+
+    payload = await _portfolio_payload_from_request(request, existing=material)
+    new_slug = slugify(payload.get("slug") or material.slug)
+    if new_slug != slug:
+        new_slug = ensure_unique_portfolio_slug(new_slug, exclude_slug=slug)
+    seo_slug = ensure_unique_portfolio_seo_slug(payload.get("seo_slug") or new_slug, exclude_slug=material.seo_slug)
+
+    updated = update_portfolio_material(
+        slug,
+        new_slug=new_slug,
+        title=payload.get("title"),
+        description=payload.get("description"),
+        content_html=payload.get("content_html"),
+        image_path=payload.get("image_path"),
+        image_alt=payload.get("image_alt"),
+        publish_date=payload.get("publish_date"),
+        status=payload.get("status"),
+        industries=payload.get("industries"),
+        technologies=payload.get("technologies"),
+        solutions=payload.get("solutions"),
+        services=payload.get("services"),
+        seo_title=payload.get("seo_title"),
+        seo_description=payload.get("seo_description"),
+        seo_keywords=payload.get("seo_keywords"),
+        seo_slug=seo_slug,
+        seo_image_path=payload.get("seo_image_path"),
+        seo_image_alt=payload.get("seo_image_alt"),
+    )
+    if not updated:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    logger.info("Portfolio material updated via API", extra={"slug": updated.slug})
+    return JSONResponse(updated.to_dict())
+
+
+async def api_delete_portfolio_material(request: Request) -> Response:
+    auth_resp = require_admin(request)
+    if auth_resp:
+        return auth_resp
+
+    slug = request.path_params["slug"]
+    ok = delete_portfolio_material(slug)
+    if not ok:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    logger.info("Portfolio material deleted via API", extra={"slug": slug})
+    return JSONResponse({"deleted": True})
+
+
+def _taxonomy_response(field: str) -> Response:
+    items = list_portfolio_taxonomy(field)
+    return JSONResponse({"items": items})
+
+
+async def api_list_industries(request: Request) -> Response:
+    return _taxonomy_response("industries")
+
+
+async def api_list_technologies(request: Request) -> Response:
+    return _taxonomy_response("technologies")
+
+
+async def api_list_solutions(request: Request) -> Response:
+    return _taxonomy_response("solutions")
+
+
+async def api_list_services(request: Request) -> Response:
+    return _taxonomy_response("services")
+
+
 __all__ = [
     "admin_list",
     "admin_new",
     "admin_new_post",
     "admin_edit",
     "admin_edit_post",
+    "admin_portfolio_list",
+    "admin_portfolio_new",
+    "admin_portfolio_new_post",
+    "admin_portfolio_edit",
+    "admin_portfolio_edit_post",
+    "admin_portfolio_delete",
     "admin_delete",
     "view_post",
     "openapi_schema",
@@ -878,4 +1627,14 @@ __all__ = [
     "api_create_post",
     "api_update_post",
     "api_delete_post",
+    "api_issue_token",
+    "api_list_portfolio_materials",
+    "api_get_portfolio_material",
+    "api_create_portfolio_material",
+    "api_update_portfolio_material",
+    "api_delete_portfolio_material",
+    "api_list_industries",
+    "api_list_technologies",
+    "api_list_solutions",
+    "api_list_services",
 ]

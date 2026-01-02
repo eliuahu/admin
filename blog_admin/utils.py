@@ -6,15 +6,26 @@ import hmac
 import json
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from uuid import uuid4
 
+import jwt
+from starlette.datastructures import UploadFile
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 from urllib.parse import quote
 
-from .config import ADMIN_PASS, ADMIN_USER, DATA_DIR, MAX_PAGE_SIZE
+from .config import (
+    ADMIN_PASS,
+    ADMIN_USER,
+    DATA_DIR,
+    JWT_EXPIRES_SECONDS,
+    JWT_SECRET,
+    MAX_PAGE_SIZE,
+    UPLOAD_DIR,
+)
 
 _slug_re = re.compile(r"[^a-z0-9]+")
 
@@ -98,6 +109,31 @@ def parse_int(val: Optional[str], default: int, min_v: int, max_v: int) -> int:
     return max(min_v, min(max_v, n))
 
 
+def create_jwt(username: str) -> str:
+    now = datetime.now(timezone.utc)
+    exp = now + timedelta(seconds=JWT_EXPIRES_SECONDS)
+    payload = {"sub": username, "iat": int(now.timestamp()), "exp": int(exp.timestamp())}
+    return jwt.encode(payload, JWT_SECRET, algorithm="HS256")
+
+
+def decode_jwt(token: str) -> Optional[Dict[str, Any]]:
+    try:
+        return jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+    except Exception:
+        return None
+
+
+def is_bearer_token_valid(request: Request) -> bool:
+    auth = request.headers.get("authorization", "")
+    if not auth.lower().startswith("bearer "):
+        return False
+    token = auth.split(" ", 1)[1].strip()
+    payload = decode_jwt(token)
+    if not payload:
+        return False
+    return payload.get("sub") == ADMIN_USER
+
+
 def is_basic_auth_valid(request: Request) -> bool:
     auth = request.headers.get("authorization", "")
     if not auth.lower().startswith("basic "):
@@ -114,7 +150,7 @@ def is_basic_auth_valid(request: Request) -> bool:
 
 
 def require_admin(request: Request) -> Optional[Response]:
-    if is_session_valid(request) or is_basic_auth_valid(request):
+    if is_session_valid(request) or is_basic_auth_valid(request) or is_bearer_token_valid(request):
         return None
     if request.url.path.startswith("/admin"):
         next_path = request.url.path
@@ -154,6 +190,36 @@ def is_session_valid(request: Request) -> bool:
     return hmac.compare_digest(sig, _session_signature(username))
 
 
+def save_upload_content(filename: str, content: bytes, *, prefix: Optional[str] = None) -> str:
+    if not filename:
+        filename = "upload.bin"
+    ext = Path(filename).suffix or ".bin"
+    safe_prefix = slugify(prefix or Path(filename).stem or uuid4().hex)
+    unique_name = f"{safe_prefix}-{uuid4().hex}{ext}"
+    dest = UPLOAD_DIR / unique_name
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(content)
+    return str(dest.resolve())
+
+
+def ensure_list_of_strings(value: Any) -> List[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        raw_items = value.split(",")
+    else:
+        raw_items = value
+    items = []
+    for item in raw_items:
+        try:
+            text_item = str(item).strip()
+        except Exception:
+            continue
+        if text_item:
+            items.append(text_item)
+    return items
+
+
 __all__ = [
     "utc_now_iso",
     "slugify",
@@ -166,11 +232,16 @@ __all__ = [
     "matches_query",
     "paginate",
     "parse_int",
+    "create_jwt",
+    "decode_jwt",
+    "is_bearer_token_valid",
     "is_basic_auth_valid",
     "require_admin",
     "strip_tags_keep_text",
     "make_session_cookie",
     "is_session_valid",
+    "save_upload_content",
+    "ensure_list_of_strings",
     "ADMIN_USER",
     "ADMIN_PASS",
     "MAX_PAGE_SIZE",

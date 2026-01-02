@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+from starlette.requests import Request
+
+from .utils import client_upload_path
+
 from sqlalchemy import JSON, String, Text
 from sqlalchemy.dialects.mysql import LONGTEXT
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -22,7 +26,7 @@ class Post(Base):
     created_at: Mapped[str] = mapped_column(String(40))
     updated_at: Mapped[str] = mapped_column(String(40))
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self, *, request: Optional[Request] = None, base_url: Optional[str] = None) -> Dict[str, Any]:
         return {
             "slug": self.slug,
             "title": self.title,
@@ -33,7 +37,7 @@ class Post(Base):
             "updated_at": self.updated_at,
         }
 
-    def to_summary(self) -> Dict[str, Any]:
+    def to_summary(self, *, request: Optional[Request] = None, base_url: Optional[str] = None) -> Dict[str, Any]:
         return {
             "slug": self.slug,
             "title": self.title,
@@ -68,13 +72,13 @@ class PortfolioMaterial(Base):
     created_at: Mapped[str] = mapped_column(String(40))
     updated_at: Mapped[str] = mapped_column(String(40))
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self, *, request: Optional[Request] = None, base_url: Optional[str] = None) -> Dict[str, Any]:
         return {
             "slug": self.slug,
             "title": self.title,
             "description": self.description,
             "content_html": self.content_html,
-            "image": self.image_path,
+            "image": client_upload_path(self.image_path, request=request, base_url=base_url),
             "image_alt": self.image_alt,
             "publish_date": self.publish_date,
             "status": self.status,
@@ -86,18 +90,18 @@ class PortfolioMaterial(Base):
             "seo_description": self.seo_description,
             "seo_keywords": self.seo_keywords,
             "seo_slug": self.seo_slug,
-            "seo_image": self.seo_image_path,
+            "seo_image": client_upload_path(self.seo_image_path, request=request, base_url=base_url),
             "seo_image_alt": self.seo_image_alt,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
 
-    def to_summary(self) -> Dict[str, Any]:
+    def to_summary(self, *, request: Optional[Request] = None, base_url: Optional[str] = None) -> Dict[str, Any]:
         return {
             "slug": self.slug,
             "title": self.title,
             "description": self.description,
-            "image": self.image_path,
+            "image": client_upload_path(self.image_path, request=request, base_url=base_url),
             "status": self.status,
             "publish_date": self.publish_date,
             "industries": self.industries or [],

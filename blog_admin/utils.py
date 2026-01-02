@@ -24,6 +24,7 @@ from .config import (
     JWT_EXPIRES_SECONDS,
     JWT_SECRET,
     MAX_PAGE_SIZE,
+    PUBLIC_BASE_URL,
     UPLOAD_DIR,
 )
 
@@ -190,6 +191,33 @@ def is_session_valid(request: Request) -> bool:
     return hmac.compare_digest(sig, _session_signature(username))
 
 
+def resolve_public_base(request: Optional[Request] = None, base_url: Optional[str] = None) -> str:
+    explicit = (base_url or PUBLIC_BASE_URL).rstrip("/")
+    if explicit:
+        return explicit
+
+    if request:
+        # Prefer Starlette's base_url to avoid losing the host when path/query are
+        # manipulated by upstream routers or proxies.
+        try:
+            raw_base = str(request.base_url).rstrip("/")
+            if raw_base:
+                return raw_base
+        except Exception:
+            pass
+
+        url = request.url
+        if url.scheme and url.netloc:
+            return f"{url.scheme}://{url.netloc}"
+
+        host = request.headers.get("host")
+        if host:
+            scheme = "https" if request.url.scheme == "https" else "http"
+            return f"{scheme}://{host}"
+
+    return ""
+
+
 def save_upload_content(filename: str, content: bytes, *, prefix: Optional[str] = None) -> str:
     if not filename:
         filename = "upload.bin"
@@ -199,7 +227,42 @@ def save_upload_content(filename: str, content: bytes, *, prefix: Optional[str] 
     dest = UPLOAD_DIR / unique_name
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(content)
-    return str(dest.resolve())
+
+    # Return a path that can be used by the client instead of the server's
+    # absolute filesystem path.
+    client_path = f"/{UPLOAD_DIR.name}/{unique_name}"
+    base = resolve_public_base()
+    return f"{base}{client_path}" if base else client_path
+
+
+def client_upload_path(
+    path: Optional[str], *, request: Optional[Request] = None, base_url: Optional[str] = None
+) -> Optional[str]:
+    if not path:
+        return None
+
+    if isinstance(path, str) and path.lower().startswith(("http://", "https://")):
+        return path
+
+    try:
+        resolved_upload_dir = str(UPLOAD_DIR.resolve())
+    except Exception:
+        resolved_upload_dir = str(UPLOAD_DIR)
+
+    try:
+        as_path = Path(path)
+        resolved_path = str(as_path.resolve()) if as_path.is_absolute() else str(as_path)
+    except Exception:
+        return path
+
+    client_path = (
+        f"/{UPLOAD_DIR.name}/{Path(path).name}"
+        if resolved_path.startswith(resolved_upload_dir)
+        else path
+    )
+
+    base = resolve_public_base(request=request, base_url=base_url)
+    return f"{base}{client_path}" if base else client_path
 
 
 def ensure_list_of_strings(value: Any) -> List[str]:
@@ -241,8 +304,11 @@ __all__ = [
     "make_session_cookie",
     "is_session_valid",
     "save_upload_content",
+    "client_upload_path",
+    "resolve_public_base",
     "ensure_list_of_strings",
     "ADMIN_USER",
     "ADMIN_PASS",
     "MAX_PAGE_SIZE",
+    "PUBLIC_BASE_URL",
 ]

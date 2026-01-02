@@ -6,3 +6,4 @@ PyMySQL
 redis
 httpx
 PyJWT
+Pillow

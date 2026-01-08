@@ -17,6 +17,7 @@ from .config import (
     DEFAULT_PAGE_SIZE,
     JWT_EXPIRES_SECONDS,
     MAX_FEEDBACK_FILE_SIZE,
+    MAX_UPLOAD_PART_SIZE,
     MAX_PAGE_SIZE,
     UPLOAD_DIR,
 )
@@ -91,7 +92,7 @@ async def admin_login(request: Request) -> Response:
     next_path = _safe_next(request.query_params.get("next", "/admin"))
 
     if request.method == "POST":
-        form: FormData = await request.form()
+        form: FormData = await request.form(max_part_size=MAX_UPLOAD_PART_SIZE)
         username = (form.get("username") or "").strip()
         password = (form.get("password") or "").strip()
         next_path = _safe_next(form.get("next") or next_path)
@@ -227,7 +228,7 @@ async def admin_uploads_post(request: Request) -> Response:
     if auth_resp:
         return auth_resp
 
-    form: FormData = await request.form()
+    form: FormData = await request.form(max_part_size=MAX_UPLOAD_PART_SIZE)
     upload = form.get("upload")
     prefix = (form.get("prefix") or "").strip()
 
@@ -266,7 +267,7 @@ async def admin_new_post(request: Request) -> Response:
     if auth_resp:
         return auth_resp
 
-    form: FormData = await request.form()
+    form: FormData = await request.form(max_part_size=MAX_UPLOAD_PART_SIZE)
     title = (form.get("title") or "").strip()
     if not title:
         return HTMLResponse("Title is required", status_code=400)
@@ -350,7 +351,7 @@ async def admin_edit_post(request: Request) -> Response:
     if not post:
         return PlainTextResponse("Not found", status_code=404)
 
-    form: FormData = await request.form()
+    form: FormData = await request.form(max_part_size=MAX_UPLOAD_PART_SIZE)
     title = (form.get("title") or "").strip()
     if not title:
         return PlainTextResponse("Title is required", status_code=400)
@@ -853,7 +854,7 @@ async def _portfolio_payload_from_request(request: Request, existing: PortfolioM
     raw: Dict[str, Any] = {}
     uploads: Dict[str, UploadFile] = {}
     if "multipart/form-data" in content_type:
-        form = await request.form()
+        form = await request.form(max_part_size=MAX_UPLOAD_PART_SIZE)
         raw = {k: v for k, v in form.items() if not isinstance(v, UploadFile)}
         uploads = {k: v for k, v in form.items() if isinstance(v, UploadFile)}
     else:
@@ -930,7 +931,7 @@ async def api_feedback(request: Request) -> Response:
     content_type = request.headers.get("content-type", "")
 
     if "multipart/form-data" in content_type:
-        form = await request.form()
+        form = await request.form(max_part_size=MAX_UPLOAD_PART_SIZE)
         raw_data = {k: v for k, v in form.items() if not isinstance(v, UploadFile)}
         for field in ("file", "attachment"):
             for maybe_file in form.getlist(field):
@@ -1632,7 +1633,7 @@ async def api_create_upload(request: Request) -> Response:
     if "multipart/form-data" not in (request.headers.get("content-type") or "").lower():
         return JSONResponse({"error": "multipart_required"}, status_code=400)
 
-    form = await request.form()
+    form = await request.form(max_part_size=MAX_UPLOAD_PART_SIZE)
     prefix = str(form.get("prefix") or form.get("label") or "").strip() or None
 
     upload: UploadFile | None = None

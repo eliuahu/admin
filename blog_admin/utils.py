@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import json
+import mimetypes
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import uuid4
 
+import boto3
 from PIL import Image, UnidentifiedImageError
 import jwt
 from starlette.datastructures import UploadFile
@@ -27,6 +29,14 @@ from .config import (
     JWT_SECRET,
     MAX_PAGE_SIZE,
     PUBLIC_BASE_URL,
+    S3_ACCESS_KEY,
+    S3_BUCKET,
+    S3_ENABLED,
+    S3_ENDPOINT_URL,
+    S3_PUBLIC_BASE_URL,
+    S3_REGION,
+    S3_SECRET_KEY,
+    S3_UPLOAD_PREFIX,
     UPLOAD_DIR,
 )
 
@@ -220,6 +230,143 @@ def resolve_public_base(request: Optional[Request] = None, base_url: Optional[st
     return ""
 
 
+def resolve_upload_base(request: Optional[Request] = None, base_url: Optional[str] = None) -> str:
+    explicit = (base_url or "").rstrip("/")
+    if explicit:
+        return explicit
+    if is_s3_enabled():
+        return s3_public_base()
+    return resolve_public_base(request=request)
+
+
+def is_s3_enabled() -> bool:
+    return S3_ENABLED
+
+
+def s3_public_base() -> str:
+    if S3_PUBLIC_BASE_URL:
+        return S3_PUBLIC_BASE_URL
+    if not (S3_ENDPOINT_URL and S3_BUCKET):
+        return ""
+    return f"{S3_ENDPOINT_URL}/{S3_BUCKET}"
+
+
+def _s3_client():
+    return boto3.client(
+        "s3",
+        endpoint_url=S3_ENDPOINT_URL or None,
+        aws_access_key_id=S3_ACCESS_KEY or None,
+        aws_secret_access_key=S3_SECRET_KEY or None,
+        region_name=S3_REGION or None,
+    )
+
+
+def _s3_upload_key(filename: str) -> str:
+    prefix = S3_UPLOAD_PREFIX.strip("/")
+    return f"{prefix}/{filename}" if prefix else filename
+
+
+def _guess_content_type(filename: str) -> str:
+    content_type, _ = mimetypes.guess_type(filename)
+    return content_type or "application/octet-stream"
+
+
+def _format_size(num_bytes: int) -> str:
+    units = ["B", "KB", "MB", "GB"]
+    size = float(num_bytes)
+    for unit in units:
+        if size < 1024 or unit == units[-1]:
+            return f"{size:.1f} {unit}" if unit != "B" else f"{int(size)} B"
+        size /= 1024
+    return f"{num_bytes} B"
+
+
+def upload_content_to_s3(filename: str, content: bytes) -> str:
+    client = _s3_client()
+    key = _s3_upload_key(filename)
+    client.put_object(
+        Bucket=S3_BUCKET,
+        Key=key,
+        Body=content,
+        ContentType=_guess_content_type(filename),
+    )
+    base = s3_public_base()
+    return f"{base}/{key}" if base else key
+
+
+def list_s3_keys() -> List[str]:
+    if not is_s3_enabled():
+        return []
+    client = _s3_client()
+    prefix = _s3_upload_key("").rstrip("/")
+    if prefix:
+        prefix = f"{prefix}/"
+    paginator = client.get_paginator("list_objects_v2")
+    keys: List[str] = []
+    for page in paginator.paginate(Bucket=S3_BUCKET, Prefix=prefix):
+        for obj in page.get("Contents", []) or []:
+            key = obj.get("Key")
+            if key and not key.endswith("/"):
+                keys.append(key)
+    return keys
+
+
+def list_s3_uploads() -> List[Dict[str, Any]]:
+    if not is_s3_enabled():
+        return []
+    client = _s3_client()
+    prefix = _s3_upload_key("").rstrip("/")
+    if prefix:
+        prefix = f"{prefix}/"
+    paginator = client.get_paginator("list_objects_v2")
+    uploads: List[Dict[str, Any]] = []
+    base = s3_public_base()
+    for page in paginator.paginate(Bucket=S3_BUCKET, Prefix=prefix):
+        for obj in page.get("Contents", []) or []:
+            key = obj.get("Key")
+            if not key or key.endswith("/"):
+                continue
+            last_modified = obj.get("LastModified")
+            updated_at = (
+                last_modified.astimezone(timezone.utc).isoformat()
+                if hasattr(last_modified, "astimezone")
+                else utc_now_iso()
+            )
+            size_bytes = int(obj.get("Size") or 0)
+            uploads.append(
+                {
+                    "name": Path(key).name,
+                    "url": f"{base}/{key}" if base else key,
+                    "size": _format_size(size_bytes),
+                    "size_bytes": size_bytes,
+                    "updated_at": updated_at,
+                    "_last_modified": last_modified or datetime.fromisoformat(updated_at),
+                }
+            )
+    uploads.sort(key=lambda item: item.get("_last_modified"), reverse=True)
+    for item in uploads:
+        item.pop("_last_modified", None)
+    return uploads
+
+
+def migrate_local_uploads_to_s3() -> None:
+    if not is_s3_enabled():
+        return
+    try:
+        local_files = [p for p in UPLOAD_DIR.iterdir() if p.is_file()]
+    except Exception:
+        return
+    existing_keys = set(list_s3_keys())
+    for path in local_files:
+        key = _s3_upload_key(path.name)
+        if key in existing_keys:
+            continue
+        try:
+            upload_content_to_s3(path.name, path.read_bytes())
+        except Exception:
+            continue
+
+
 def save_upload_content(filename: str, content: bytes, *, prefix: Optional[str] = None) -> str:
     if not filename:
         filename = "upload.bin"
@@ -229,14 +376,16 @@ def save_upload_content(filename: str, content: bytes, *, prefix: Optional[str] 
     content_to_write = converted or content
     safe_prefix = slugify(prefix or Path(filename).stem or uuid4().hex)
     unique_name = f"{safe_prefix}-{uuid4().hex}{ext}"
-    dest = UPLOAD_DIR / unique_name
+    if is_s3_enabled():
+        return upload_content_to_s3(unique_name, content_to_write)
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    dest = UPLOAD_DIR / unique_name
     dest.write_bytes(content_to_write)
 
     # Return a path that can be used by the client instead of the server's
     # absolute filesystem path.
     client_path = f"/{UPLOAD_DIR.name}/{unique_name}"
-    base = resolve_public_base()
+    base = resolve_upload_base()
     return f"{base}{client_path}" if base else client_path
 
 
@@ -271,6 +420,12 @@ def client_upload_path(
     if isinstance(path, str) and path.lower().startswith(("http://", "https://")):
         return path
 
+    if isinstance(path, str):
+        normalized = path if path.startswith("/") else f"/{path}"
+        if normalized.startswith(f"/{UPLOAD_DIR.name}/") and is_s3_enabled():
+            base = resolve_upload_base(request=request, base_url=base_url)
+            return f"{base}{normalized}" if base else normalized
+
     try:
         resolved_upload_dir = str(UPLOAD_DIR.resolve())
     except Exception:
@@ -288,7 +443,7 @@ def client_upload_path(
         else path
     )
 
-    base = resolve_public_base(request=request, base_url=base_url)
+    base = resolve_upload_base(request=request, base_url=base_url)
     return f"{base}{client_path}" if base else client_path
 
 
@@ -333,6 +488,10 @@ __all__ = [
     "save_upload_content",
     "client_upload_path",
     "resolve_public_base",
+    "resolve_upload_base",
+    "is_s3_enabled",
+    "list_s3_uploads",
+    "migrate_local_uploads_to_s3",
     "ensure_list_of_strings",
     "ADMIN_USER",
     "ADMIN_PASS",

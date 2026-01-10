@@ -55,14 +55,17 @@ from .templates import (
     TINYMCE_HEAD,
 )
 from .utils import (
-    is_session_valid,
-    create_jwt,
     client_upload_path,
+    create_jwt,
     ensure_list_of_strings,
+    is_s3_enabled,
+    is_session_valid,
+    list_s3_uploads,
     make_session_cookie,
     parse_int,
     require_admin,
     resolve_public_base,
+    resolve_upload_base,
     save_upload_content,
     slugify,
     strip_tags_keep_text,
@@ -765,17 +768,22 @@ async def _handle_upload(upload: UploadFile | None, *, prefix: str | None = None
         return None, "File is too large. Please upload files under 30 MB."
 
     saved_url = save_upload_content(upload.filename, content, prefix=prefix or None)
-    path = UPLOAD_DIR / Path(urlparse(saved_url).path).name
-    try:
-        stat = path.stat()
-        updated_at = datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat()
-        size_bytes = stat.st_size
-    except Exception:
+    name = Path(urlparse(saved_url).path).name
+    if is_s3_enabled():
         updated_at = datetime.now(timezone.utc).isoformat()
         size_bytes = len(content)
+    else:
+        path = UPLOAD_DIR / name
+        try:
+            stat = path.stat()
+            updated_at = datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat()
+            size_bytes = stat.st_size
+        except Exception:
+            updated_at = datetime.now(timezone.utc).isoformat()
+            size_bytes = len(content)
 
     upload_dict = {
-        "name": path.name,
+        "name": name,
         "url": saved_url,
         "size": _format_size(size_bytes),
         "size_bytes": size_bytes,
@@ -785,9 +793,11 @@ async def _handle_upload(upload: UploadFile | None, *, prefix: str | None = None
 
 
 def _recent_uploads(limit: int = 200) -> list[dict[str, Any]]:
+    if is_s3_enabled():
+        return list_s3_uploads()[:limit]
     uploads: list[dict[str, Any]] = []
     files = _sorted_upload_paths()
-    base_url = resolve_public_base()
+    base_url = resolve_upload_base()
     for path in files[:limit]:
         meta = _upload_dict_from_path(path, base_url=base_url)
         if meta:
@@ -825,12 +835,19 @@ def _sorted_upload_paths() -> list[Path]:
 
 
 def _paged_uploads(page: int, page_size: int) -> tuple[list[dict[str, Any]], int]:
+    if is_s3_enabled():
+        uploads = list_s3_uploads()
+        total = len(uploads)
+        start = max(0, (page - 1) * page_size)
+        end = start + page_size
+        return uploads[start:end], total
+
     files = _sorted_upload_paths()
     total = len(files)
     start = max(0, (page - 1) * page_size)
     end = start + page_size
 
-    base_url = resolve_public_base()
+    base_url = resolve_upload_base()
     items: list[dict[str, Any]] = []
     for path in files[start:end]:
         meta = _upload_dict_from_path(path, base_url=base_url)

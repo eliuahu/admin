@@ -20,6 +20,15 @@ DEFAULT_PORT = 8001
 # If unset, upload links will remain relative (e.g. "/uploads/abc.png").
 PUBLIC_BASE_URL = os.environ.get("BLOG_PUBLIC_BASE_URL", "").rstrip("/")
 
+S3_ENDPOINT_URL = os.environ.get("BLOG_S3_ENDPOINT_URL", "").rstrip("/")
+S3_BUCKET = os.environ.get("BLOG_S3_BUCKET", "")
+S3_ACCESS_KEY = os.environ.get("BLOG_S3_ACCESS_KEY", "")
+S3_SECRET_KEY = os.environ.get("BLOG_S3_SECRET_KEY", "")
+S3_REGION = os.environ.get("BLOG_S3_REGION", "")
+S3_PUBLIC_BASE_URL = os.environ.get("BLOG_S3_PUBLIC_BASE_URL", "").rstrip("/")
+S3_UPLOAD_PREFIX = os.environ.get("BLOG_S3_UPLOAD_PREFIX", UPLOAD_DIR.name).strip("/")
+S3_ENABLED = all([S3_ENDPOINT_URL, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY])
+
 JWT_SECRET = os.environ.get("BLOG_JWT_SECRET", "change-me")
 JWT_EXPIRES_SECONDS = int(os.environ.get("BLOG_JWT_EXPIRES", 60 * 60))
 

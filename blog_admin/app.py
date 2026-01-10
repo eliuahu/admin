@@ -9,6 +9,7 @@ from starlette.staticfiles import StaticFiles
 
 from .db import init_db
 from . import config
+from .utils import migrate_local_uploads_to_s3
 
 init_db()
 from . import routes
@@ -75,4 +76,5 @@ middleware = [
     )
 ]
 
-app = Starlette(debug=True, routes=routes_list, middleware=middleware)
+startup = [migrate_local_uploads_to_s3] if config.S3_ENABLED else []
+app = Starlette(debug=True, routes=routes_list, middleware=middleware, on_startup=startup)

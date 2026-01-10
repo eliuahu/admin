@@ -8,3 +8,4 @@ redis
 httpx
 PyJWT
 Pillow
+boto3

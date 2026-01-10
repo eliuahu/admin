@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   app:
     image: python:3.11-slim

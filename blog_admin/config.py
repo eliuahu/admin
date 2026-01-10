@@ -45,3 +45,4 @@ TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TELEGRAM_USER_ID = os.environ.get("TELEGRAM_USER_ID")
 TELEGRAM_API_BASE = os.environ.get("TELEGRAM_API_BASE", "https://api.telegram.org")
 MAX_FEEDBACK_FILE_SIZE = 30 * 1024 * 1024
+MAX_UPLOAD_PART_SIZE = int(os.environ.get("BLOG_MAX_PART_SIZE", 30 * 1024 * 1024))

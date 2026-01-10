@@ -3,6 +3,7 @@ uvicorn
 python-multipart
 SQLAlchemy
 PyMySQL
+psycopg
 redis
 httpx
 PyJWT
